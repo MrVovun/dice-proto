@@ -1,0 +1,19 @@
+{
+    "name": "Dice.UIPlaying",
+    "rootNamespace": "",
+    "references": [
+        "GUID:7a0606bc4a53e4a4fa01d902e729bd7d",
+        "GUID:467d080f46256e640beb59feb5aa1397",
+        "GUID:241e512d8f727a1439d9b69e10c14e62",
+        "GUID:d937be5b1090e8d45b8540825105b598"
+    ],
+    "includePlatforms": [],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [],
+    "noEngineReferences": false
+}

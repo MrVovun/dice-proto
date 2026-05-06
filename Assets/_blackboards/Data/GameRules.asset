@@ -1,0 +1,45 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: b45379a8b59b55f4d8a6bfb5db9f7d2e, type: 3}
+  m_Name: GameRules
+  m_EditorClassIdentifier: 
+  color: {r: 1, g: 1, b: 1, a: 1}
+  isRuntime: 0
+  _serializedMode: 1
+  maxDicesInPlayerHand:
+    _serializedMode: 1
+    value: 10
+  matchesPerAnte:
+    _serializedMode: 0
+    value: 5
+  firstOpponent:
+    _serializedMode: 0
+    value: 1
+  finalOpponent:
+    _serializedMode: 0
+    value: 2
+  allowRandomOpponentRepeats:
+    _serializedMode: 0
+    value: 0
+  randomOpponentPool:
+    _serializedMode: 0
+    value: 0100000003000000
+  matchProfiles:
+    _serializedMode: 0
+    value:
+    - difficultyTier: 0
+      opponentBaseDiceCount: 0
+      opponentDiceCountOffset: 0
+      opponentMinDiceCount: 0
+      opponentMaxDiceCount: 0
+      currencyRewardModifier: 0
+      shopRefreshCostModifier: 0

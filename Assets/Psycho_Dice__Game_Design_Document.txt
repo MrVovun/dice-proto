@@ -1,0 +1,591 @@
+           Psycho Dice – Game Design Document
+           Competitors research
+           1. High‑Concept Overview
+           2. Design Pillars
+           3. Core Game Loop
+               3.1 Game session
+               3.2 UI List
+           4. Key Mechanics
+               4.1 Dice & Bust Rule
+               4.2 Risk‑Weighted Economy
+               4.3 Pills
+               4.4 Table rules
+               4.5 Die upgrades
+               4.6 Consumables
+               Opponent Ladder
+           5. Meta‑Progression & Game Modes
+           6. Narrative & Setting
+           7. Art & Audio Direction
+           8. Technical & Scope
+           9. Live‑Ops & Marketing Hooks
+           10. Ratings & Sensitivity Considerations
+           11. Opponent Concept Pool
+
+           1. High‑Concept Overview
+               Working Title: Psycho Dice
+               Elevator Pitch: Employees trapped in a seized forensic hospital must gamble with homicidal patients in a lethal dice
+               game. Choose how many dice to roll each round — more dice mean higher scores, but any Snake‑Eyes (a single 1)
+               busts your roll to zero. Win, earn cigarettes, upgrade your kit, and climb a roguelike ladder of deranged opponents until
+               you confront the brutal mastermind who orchestrated the uprising.
+               Target Platforms: PC (Windows/macOS/Linux)
+               Genre & Camera: Single‑player horror roguelike with push‑your‑luck dice gambling. Lo‑fi 3D first‑person table view.
+
+           2. Design Pillars
+            Pillar                                         Rationale
+                                                           Roll dice, die or survive; clear rules (snake eyes,
+            Instantly readable stakes                      highest score wins), easy to learn hard to master
+                                                           gameplay
+                                                           The dice count selection + modifiers create
+            Agency through risk
+                                                           meaningful decisions every round.
+                                                           Unique kill animations and slow‑mo bust reveals
+            Viral brutality
+                                                           generate shareable clips.
+                                                           Modifier synergies, AI archetypes,
+            Depth over time                                meta‑progression and rotating patients keep runs
+                                                           fresh.
+
+
+           3. Core Game Loop
+            1. Preparation Phase: The player spends cigarettes on upgrades, round count is introduced.
+
+
+
+
+Psycho Dice – Game Design Document                                                                                                         1
+            2. Declare Dice Count: Player chooses 1–N d6 (N increases with new enemies and rounds). On‑screen HUD shows bust
+               odds & cigarettes payout (further in the game = bigger payout).
+            3. Opponent Declares: according to their AI archetype (hidden declaration).
+            4. Roll Phase: Quick motion, simultaneous roll, iconic animations from opponents, reveal.
+            5. Resolution: If any die = 1 ⇒ bust (score 0). If both have equal scores = tie. Highest score wins the round; match =
+               best‑of‑3. The winner of the round gets cigarettes, and the loser just stays alive.
+            6. Consequences: If the player is the winner of the best-of-3, they earn even more currency and a table rules change; the
+               loser is executed by The Jester.
+            7. Next Opponent is Chosen: The cycle begins anew until The Jester is defeated or the player loses.
+
+           3.1 Game session
+           The game is in first-person perspective. Until mentioned, the player has their controls taken away.
+           The session starts with the player’s character being dragged through the hospital’s hall by unnamed mental patients, as an
+           unskippable animation (only for the first session). The door at the end of the hall opens up by itself and reveals a room that
+           was used before for group psychotherapy sessions with a big playing table and two chairs in the middle of the room.
+           Alongside all the mental patients that the player can encounter in the game, hanging out throughout the place, the main
+           antagonist of the game, The Jester, is standing to the side by the table. The table was redecorated to mimic the casino
+           table for the craps game, and it has two chairs on its opposite horizontal sides. The player’s character is seated in the chair
+           on one side of the table, with The Jester to their left. The camera makes a forced turn to The Jester, implying that a
+           character turns their head.
+           The Jester turns his head at the character as well and starts talking. The 3d model’s lips don’t move, but the text box
+           appears at the bottom of the screen, and it is voiced with signature sounds that mimic the voice of the character (like
+           Undertale or Banjo-Kazooie). The Jester explains the rules of the game via textboxes filled with the new text once the
+           player presses the spacebar to skip it. One press finishes the current text line, and the other switches to the next text if the
+           previous one’s text is completed. The voice sound interrupts and begins the next voice sounds once the player switches to
+           the next text box. The rules are never repeated again for this save, but the player can access them via the game’s menu.
+           Once the rules are explained, the gameplay begins. First opponent - the fellow employee of a character is dragged the
+           same way and seated on the opposing chair. The name of the opponent is introduced in the game’s HUD via a notification,
+           as well as a count of the opponent (the first, the second, etc.), and a current dice count. After that, the introduction
+           notification disappears. The Jester puts dice in front of players on the table. The notification appears again, calling which
+           round it is (1 of 3) and the payout the player gonna get on a win (X cigarettes). After that, the round notification disappears,
+           and the player can move the camera within a limited angle, mimicking the character’s moving their head.
+           The player is expected to choose the number of dice they gonna play this round. It can be done either with the aim and LMB
+           press (aim the cursor located in the middle of the screen at a die and press LMB to select/deselect it) or pressing A or D to
+           scroll through dice and pressing LMB to select/deselect. Once the player has selected at least one die, they can play the
+           round by pressing the spacebar. That will proceed into the selected dice being thrown on the table and rolled to a side, and
+           the same will go for the opponent’s dice. The opponent doesn’t have to mirror the count or value of the dice - depending on
+           their AI, they can play a different number of dice. Once dice are played, different effects start activating - pills, opponent’s
+           abilities, etc.
+           Order of operations:
+               Payout with all the multipliers is demonstrated to the player
+               Dice declared by both sides, simultaneous commitment
+                      Consumables can be used at any moment during the declaration phase before the roll happens
+               Roll
+               Apply on-roll triggers (exploding max, forced rerolls, etc.)
+               Bust check (Snake-Eyes)
+               Apply post-roll modifiers (doubles, even/odd bonuses, steals) →
+
+
+
+Psycho Dice – Game Design Document                                                                                                            2
+               Sum & compare
+               Payout/currency
+               Shop
+           With all the effects included, the game calculates the score of the round.
+               If a player’s score is higher than the opponent’s, the player wins the round and gets an amount of cigarettes for this
+               round, plus the payout modifier depending on the number of dice the player used
+               If a player’s score is lower than the opponent’s, the opponent wins, and the player doesn’t get any cigarettes
+               If both player and opponent end up with an equal number, the round is a tie, and one more round is added to this match.
+               This process repeats until the victory is achieved by either side
+               If any participant rolls a 1 and has no protection against snake-eye, they automatically lose
+           After each round, the camera is forced to turn to the Jester. Jester offers a randomised set of pills, dice upgrades, and
+           consumables that the player can purchase with cigarettes or reroll for a different set (duplicates may appear here). Reroll
+           also costs cigarettes.
+               If the player acquires any pills or consumables, they are added to the player’s inventory. Pills work passively, while
+               consumables are placed at the table near the dice and can be selected and used the same way the dice are selected
+               and used (selection of a single consumable deselects dice and vice versa).
+               If the player acquires a die upgrade, they are immediately switched to a dice selection, where they can choose a single
+               die they want to apply an upgrade to. A single die can only be upgraded one way, meaning the upgraded die can’t be
+               upgraded, and the notification will telegraph to the player that the die isn’t applicable for the upgrade. The cost of the
+               die upgrade will only be taken when the upgrade is applied, not selected in the cigarette store, meaning the player can
+               safely cancel this operation without losing currency.
+           After the player is done with a cigarette store, they press the “close store” button, and the new round begins. The process is
+           repeated until the player wins or loses this match.
+           If the match is lost, the current game session ends. A thematic animation follows the player’s loss, as every opponent has
+           their own unique way of killing the player’s character.
+           If the match is won, the player is offered 3 table rule changes to choose from. Only one can be chosen. Those are
+           permanent session changes that are saved for the current session and cannot be changed or canceled. They can be
+           skipped.
+           Once the table rule changes are chosen or skipped, the next opponent takes the chair. The cycle begins anew.
+           After the session ends, the player is provided with a number of unlocks, regardless of whether it was a victory or a loss.
+           They are limited, meaning that at some iteration, the player will run out of unlocks.
+
+           3.2 UI List
+               Dice roll - during a dice roll section, the player has a dot cursor in the middle of the screen that always stays in the
+               middle
+               Dice selection - hovering a cursor over a dice or pressing the left/right direction buttons snaps the cursor to the dice
+               and highlights a dice. When a dice is selected with Space/LMB, the range of results is shown in the HUD, as well as the
+               chances of busting. Rolled by pressing Enter
+                   Consumable usage - consumables are located as objects below the dice on the table. They can be chosen the same
+                   way; the down direction button should be pressed to switch to them, and the up direction button to switch back to
+                   the dice row
+               On-roll triggers notifications - when dice are rolled, on-roll actions start triggering and are telegraphed in the HUD’s
+               notifications (single 1 rerolled, highest enemy result rerolled, etc.)
+                   Bust notifications - notify that a roll ends with a bust even after all rerolls. Affects the enemy too, if they busted a
+                   roll, this message will be displayed as well
+
+
+
+
+Psycho Dice – Game Design Document                                                                                                            3
+               Post-roll modifiers notifications - if roll wasn’t a bust from any side, any extra points from pills or consumables, or table
+               rules are shown in the HUD’s notifications. Bonuses from the enemy’s abilities are also shown here
+               Final results, winner/loser notifications, and reward allocation
+               Cigarette shop - shows pills, dice modifications, consumables, the reroll button, and the player’s cigarette balance. The
+               exact number of rows and columns for each category is flexible - a specific number will be decided after the game’s
+               balance. Navigation is done the same way as dice selection - either move the head camera and select with the cursor
+               or navigate via WASD to choose an item, press Space/LMB to see details/closeup, and enter to buy. If pills or
+               consumables are full in the inventory (5 pills and 3 consumables by default), they won’t be bought, and the notification
+               will say “Insufficient space”.
+                     Dice modification - when chosen, moves the camera to focus on the dice that the player has. They can switch
+                     between them the same way as in the dice roll, Space/LMB to see details/closeup, and enter to apply modification
+                     to the dice.
+                     Item selling - when in the shop, trashing an item is replaced with selling. Selling an item returns half the price they
+                     were acquired for (rounded down). Other than that, it works the same as trashing.
+                     Table rules - table rules are shown as a row of 3 options before the shop opens up if the enemy was defeated (not a
+                     round). They are chosen the same way as every other item. One has to be chosen since there is no cancel or back
+                     button in this menu.
+               Inventory - on a playing table, below the dice set of a player, consumables and pills are placed to the left and right,
+               accordingly. The table rules are written on a panel in front of Jester, facing the players
+                     Trash - upon focusing (pressing Space/LBM while highlighted) on pills or consumables, the player has an option to
+                     discard them by pressing Enter. This will open a pop-up that will ask if the player is sure about their decision. If they
+                     press Enter one more time, it will be discarded from their inventory
+               Enemy intro + round intro - when a new enemy enters the playing table, their name and description are highlighted in
+               the HUD. When a round starts, its count is also highlighted in the HUD.
+               Menu - resume, options, tutorial, exit. Can be accessed anytime by pressing Esc. Doesn’t pause the game.
+                     Tutorials - opens a text window separated by tabs that explain the mechanics of the game.
+               Collection - shows content the player encountered in the game. Multiple tabs, 4 columns, and 5 rows with a scroll. Icon
+               and name. Content that wasn’t yet encountered is named “Locked” and the icon looks like a straitjacket.
+                     Enemies
+                     Pills
+                     Dice Modifiers
+                     Table Rules
+                     Consumables
+
+           4. Key Mechanics
+           4.1 Dice & Bust Rule
+               Default Dice: d6.
+               Snake‑Eyes Bust: Any 1 → total = 0.
+               Tie‑Breaker: Pure ties reroll that round.
+
+           4.2 Risk‑Weighted Economy
+            Dice Chosen        Bust Chance     Payout Multiplier
+            1 die              16.7 %          ×1
+            2 dice             30.6 %          ×2
+
+
+
+
+Psycho Dice – Game Design Document                                                                                                               4
+            3 + dice          42 – 60 %        ×3
+
+           4.3 Pills
+            Name                     Effect                      Rarity     Cost
+                                     Once per match, your
+            Emergency Ignore         first 1 is ignored (treated Common
+                                     as no die rolled).
+                                     +1 cigs every time you
+                                     win a round. Each
+            Lucky Cigarette                                      Common
+                                     consecutive win adds
+                                     +1.
+                                     If there’s a space in the
+                                     inventory, create an
+            Wire                                                 Common
+                                     Earbud at the start of
+                                     the match.
+                                     If you roll fewer dice
+            Quick Count              than opponent, +3 to        Common
+                                     total.
+                                     If you roll more dice
+            Heavy Count              than opponent, +6 to        Common
+                                     total.
+                                     Your 2s are rerolled and
+                                     new results are added
+            Rags to Riches                                       Common
+                                     to the previous ones
+                                     (can chain).
+                                     Any of your 6’s rolled
+            Sixth Sense              have their value            Common
+                                     doubled.
+                                     Rolling an even value on
+            Even Odds                a die adds a highest     Common
+                                     even result to a sum.
+                                     Rolling an odd value on
+            Odd Even                 a die adds a double         Common
+                                     lowest result to a sum.
+                                     For each die that shows
+            Even Odds V2             a 2/4/6, add +2 to the      Common
+                                     result.
+                                     For each die that shows
+            Odd Even V2              a 1/3/5, add +3 to the      Common
+                                     result.
+                                     If your highest die is
+            Ceiling Fan                                        Common
+                                     unique, double its value.
+                                     If your lowest die is
+            Floor Jack                                         Common
+                                     unique, double its value.
+                                     Round 1 only: -35%
+            Coffee Thermos           relative chance to land     Uncommon
+                                     on 1.
+                                     The first die you roll
+            Iron Dice Cup            each round cannot land      Uncommon
+                                     on 1.
+            Painkillers              On lethal loss within       Uncommon
+                                     first four matches, lose
+                                     half currency instead of
+
+
+
+
+Psycho Dice – Game Design Document                                                 5
+                                     dying. Destroyed on
+                                     use.
+                                     A sum of dice equal to
+                                     exactly 7 makes all the
+            Lucky Seven                                           Uncommon
+                                     dice in the next round
+                                     NOT land on 1.
+                                     Rolling all fours
+            All Four That            multiplies a round’s sum Uncommon
+                                     by 4.
+                                     Rolling two sixes
+            Two Towers               destroys a random die     Uncommon
+                                     from the opponent’s roll.
+                                     Rolling all identical
+                                     values with a 3+ dice
+            Yahtzee                                               Uncommon
+                                     roll makes an opponent
+                                     bust.
+                                     If sum is divisible by 11,
+                                     add a sum of first and
+            Mirror Echo                                           Uncommon
+                                     last digit of it to the
+                                     result.
+                                     Your first 1 per round
+            Snake Charmer                                         Uncommon
+                                     becomes 3.
+                                     If a round ends in a tie,
+            Dice Tray                your next tie in this        Rare
+                                     match counts as a win.
+                                     Once per match, after
+            Pocket Sand              reveal force opponent        Rare
+                                     to reroll highest die.
+                                     All 6s are rerolled and
+                                     new results are added
+            Exploding Sixes                                       Rare
+                                     to the previous ones
+                                     (can chain).
+                                     Every consecutive
+            Doom Clock               non‑bust round adds +5 Rare
+                                     to result; resets on bust.
+                                     Rolling three sixes
+            Devil’s Delight          automatically makes an       Epic
+                                     opponent bust.
+                                     3+ dice in arithmetic
+            Straight                 sequence (2-3-4-5)     Epic
+                                     make an opponent bust.
+
+           4.4 Table rules
+            Name                     Effect                       Rarity     Cost
+                                     Adds a permanent 1d4
+            1d4                      to yours and enemy’s         Common
+                                     pool.
+                                     Adds 2 permanent d4s
+            2d4                      to yours and enemy’s         Uncommon
+                                     pool.
+                                     Adds 3 permanent d4s
+            3d4                      to yours and enemy’s         Rare
+                                     pool.
+
+
+
+
+Psycho Dice – Game Design Document                                                  6
+                                     Adds a permanent 1d8
+            1d8                      to yours and enemy’s          Uncommon
+                                     pool.
+                                     Adds 2 permanent d8s
+            2d8                      to yours and enemy’s          Rare
+                                     pool.
+                                     Adds a permanent 1d10
+            1d10                     to yours and enemy’s          Epic
+                                     pool.
+                                     Adds a permanent 1d20
+            1d20                     to yours and enemy’s          Legendary
+                                     pool.
+                                     Removes 1d6
+            -1d6                     permanently from yours Uncommon
+                                     and enemy’s pool.
+                                     You and enemy cannot
+                                     play LESS dice than you
+            Raise
+                                     played in previous
+                                     rounds of this match.
+                                     You and enemy cannot
+                                     play MORE dice than
+            Pass
+                                     you played in previous
+                                     rounds of this match.
+                                     Increases the amount of
+            Long Run                 rounds in each match to
+                                     5.
+                                     Reduces the amount of
+            Quickie                  rounds in each match to
+                                     1.
+                                     Instantly play next
+            Foreplay Skip
+                                     match with the Jester.
+                                     Value of all dice rolls is
+                                     increased by 1
+            On the House             permanently (rolling a 2
+                                     grants 3 points, rolling a
+                                     3 grants 4 points, etc.)
+                                     Value of all dice rolls is
+                                     decreased by 1
+            The House Always
+                                     permanently (rolling a 2
+            Wins
+                                     grants 1 point, rolling a 3
+                                     grants 2 points, etc.)
+                                     Value of all dice rolls is
+                                     multiplied by 2
+            Double Trouble           permanently (rolling a 2
+                                     grants 4 points, rolling a
+                                     3 grants 6 points, etc.)
+                                     Value of all dice rolls is
+                                     multiplied by 3
+            Triple Threat            permanently (rolling a 2
+                                     grants 6 points, rolling a
+                                     3 grants 9 points, etc.)
+
+           4.5 Die upgrades
+            Name                     Effect                        Rarity      Cost
+
+
+
+
+Psycho Dice – Game Design Document                                                    7
+                                     Erase one random side
+                                     of a selected die. When
+            Brushed Die
+                                     it rolls on it, it is rerolled
+                                     instead.
+                                     Increases the chance of
+            Weighted Die             a selected die to roll a
+                                     value higher than 1.
+                                     One selected die always
+            Safe Die
+                                     lands on 3.
+                                     3 random sides of a
+                                     selected die become
+            Golden Die               golden. If the die land
+                                     on them, win grants +1
+                                     cig.
+                                     Selected die always
+            Glass Die
+                                     adds +2 to a result.
+                                     Selected die always
+                                     adds double its value to
+            Investment Die           a result on the 3rd
+                                     round; -1 on 1st and 2nd
+                                     round.
+                                     Erase all sides of a
+            Risky Die                selected die aside from
+                                     min and max.
+
+           4.6 Consumables
+            Name                     Effect                           Rarity   Cost
+                                     Ban one die from the
+            Yoinker                  enemy’s selection for
+                                     this round.
+                                     See which dice enemy
+            Earbud
+                                     will play this round.
+                                     Force the enemy to roll
+            Iron Hand                +1 die than they
+                                     intended.
+                                     Force the enemy to roll
+            Soft Touch               -1 die than they
+                                     intended.
+                                     No payout this round;
+            Fun Game                 your dice cannot show
+                                     1.
+                                     Steal opponent’s lowest
+            Reverse Grabber          die, and automatically
+                                     add it to your roll.
+                                     Steal opponent’s
+                                     highest die, and
+            Grabber
+                                     automatically add it to
+                                     your roll.
+                                     Gain +5 cigarettes now;
+            Credit Card
+                                     next shop prices +1.
+
+           Opponent Ladder
+            1. Match 1 – Fellow Staff Member (tutorial).
+
+
+
+
+Psycho Dice – Game Design Document                                                    8
+            2. Matches 2-4 – 3 random patients drawn from a 20‑character pool.
+            3. Final Match – The Jester.
+
+           5. Meta‑Progression & Game Modes
+               Runs: 5 matches ≈ 15 min.
+               Unlock Tree: Permanent hospital keys unlock new upgrades, patients, cosmetic dice, harder difficulty tiers (more
+               patients), and “Play as a patient” mode.
+               Daily Challenge: Fixed seed leaderboard.
+               Endless Night Shift: Post‑boss survival for score hunters.
+
+           6. Narrative & Setting
+               Location: High‑security forensic hospital during the violent takeover.
+               Protagonist Pool: Each time you die, the next staff member steps in (diegetic lives).
+               Patients: Criminal profiles with unique rules tied to crimes.
+               Main Antagonist: The Jester — a chaotic mastermind who treats murder as stand‑up comedy, orchestrating the
+               hospital dice games and observing each game. He is also the one who performs killings on the patients whom the
+               player outplayed.
+
+           7. Art & Audio Direction
+               Visual ideas: lo‑fi 3D, VHS grain, desaturated palette, black and white characters with accent chromatics.
+               UI: Large dice faces, risk‑odds tooltip, color-coded bust highlight.
+               Kill Animations: Over‑the‑top, silhouette readable, skippable option, gore toggle.
+               Audio: Heartbeat layer during dice tumble, muffled screams, metallic clanks; adaptive music escalates with risk,
+               corrupted/inverted casino-style music on the background that slightly changes to each opponent.
+
+           8. Technical & Scope
+               Engine: Unity URP.
+               MVP Prototype
+               Demo
+               Prologue
+               Early Access
+               Full release
+
+           9. Live‑Ops & Marketing Hooks
+               Clip Export: Auto‑save the last 15 s on kill/bust.
+               Twitch Integration
+               Monthly Patient Drop: Keeps Steam “Recently Updated” flag.
+               Demo/Prologue: Free “Night Shift” demo with first 2 patients for wish‑listing.
+
+           10. Ratings & Sensitivity Considerations
+               Gambling Disclosure: “No real‑money gambling.”
+
+
+
+
+Psycho Dice – Game Design Document                                                                                                9
+                 Gore Toggle: Meets platform requirements and streamer comfort. Instead of bloody scenes, all the gore is covered in
+                 black.
+
+           11. Opponent Concept Pool
+                                                 Back‑Story
+                             Codename &
+            #                                    Hook (Crime /      Perk               Signature Kill Clip                                           Idle ani
+                             Tagline
+                                                 Persona)
+                                                 Casino‑heist
+                                                                    Conjurer:
+                                                 magician,
+                                                                    Steals one of
+                                                 master of
+                             Mr. Prestige –                         the player’s
+                                                 sleight‑of‑hand
+            1                “Now you see                           declared dice      Razor‑cards slice the throat in a single flourish.
+                                                 with no mercy
+                             it…”                                   pre‑roll and
+                                                 for the staff of
+                                                                    adds it to his
+                                                 casino they
+                                                                    pool.
+                                                 heist.
+                                                 Pyromaniac
+                                                 who torched
+                             Smoke‑Eater –                       Your highest
+            2                                    several                               Throws a lighter on the victim, burning them alive.
+                             “Let it burn.”                      die is burned.
+                                                 buildings with
+                                                 people in them.
+                                                                    Every bust (any
+                                                 Cult leader
+                             The Whisperer –                        side) adds a
+                                                 obeying                             Stabs the victim with ritual dagger and paints his face
+            4                “They demand                           cursed d4 to
+                                                 disembodied                         with the blood.
+                             sacrifice.”                            her future rolls
+                                                 voices.
+                                                                    (max +3).
+                                                 Laundered
+                             The Accountant      millions of       Adds +1 die if
+                                                                                       Paper‑cutter guillotine falls from the ceiling and severs
+            5                – “Margins          criminal’s        behind on
+                                                                                       the victim’s head.
+                             matter.”            capital, ice‑cold match score.
+                                                 pragmatist.
+                                                 Livestream         Always rolls +1
+                             Thrill‑Seeker –                                           The camera switches to the head-cam POV on his head
+            6                                    criminal           die over player
+                             “One more roll!”                                          as he smashes the victim’s skull on the table.
+                                                 chasing clout.     count.
+                                                                    After reveal,
+                             Counter‑Puncher Vigilante boxer        duplicates
+            7                – “Eye for an   hunting                player’s highest
+                             eye.”           predators.             non‑1 die in his
+                                                                    pool.
+                                                 Cultured
+                             Dr. Epicure –       cannibal                              Leans to the camera, fade in. Fade out reveals the
+            8                “Taste makes        surgeon                               character’s severed head POV on the plate watching Dr.
+                             waste.”             harvesting                            eating the character’s leg.
+                                                 organs.
+                                                                    After seeing
+                             The Locksmith – Escape artist          player
+            9                “Every lock has a from six             declaration,
+                             weakness.”        prisons.             may re‑declare
+                                                                    his dice count.
+            10               The Jester (Final   Chaotic                               Shoots the player’s character with a revolver, which
+                             Antagonist) –       mastermind                            shoots out a pointy flagpole with “Bang” written on the
+                             “Care to roll the   obsessed with                         flag. The flagpole is stuck inside the barrel. Jester turns
+                             joke’s              chance.                               it to himself, laughs when looks at a flag, and then
+                             punchline?”                                               quickly aims and shoots again, this time flagpole flies
+                                                                                       out of the barrel and stucks into the player’s head.
+
+
+
+
+Psycho Dice – Game Design Document                                                                                                                              10
+                                     Reference: https://www.youtube.com/watch?
+                                     v=wgNozOiLA5c&t=160s&ab_channel=TheWorld'sFinest
+
+
+
+
+Psycho Dice – Game Design Document                                                      11
+
