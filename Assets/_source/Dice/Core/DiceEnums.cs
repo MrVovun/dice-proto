@@ -80,7 +80,8 @@ public enum DieSides
 public enum OpponentId
 {
     None = 0,
-    Whisperer = 1,
+    Employee = 1,
     Jester = 2,
-    SmokeEater = 3,
+    Whisperer = 3,
+    SmokeEater = 4
 }

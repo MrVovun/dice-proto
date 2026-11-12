@@ -29,15 +29,15 @@ MonoBehaviour:
     value: 2
   allowRandomOpponentRepeats:
     _serializedMode: 0
-    value: 0
+    value: 1
   randomOpponentPool:
     _serializedMode: 0
-    value: 0100000003000000
+    value: 0400000003000000
   matchProfiles:
     _serializedMode: 0
     value:
     - difficultyTier: 0
-      opponentBaseDiceCount: 0
+      opponentBaseDiceCount: 2
       opponentDiceCountOffset: 0
       opponentMinDiceCount: 0
       opponentMaxDiceCount: 0
