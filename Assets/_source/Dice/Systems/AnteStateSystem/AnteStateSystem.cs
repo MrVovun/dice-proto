@@ -1,4 +1,3 @@
-using System;
 using UnityEngine;
 
 public class AnteStateSystem : SystemBase<BB_Dummy>
@@ -52,12 +51,10 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
                     if(gameState.lastMatchResult.Value == Result.Win)
                     {
                         int nextMatchNumber = gameState.currentMatch.Value + 1;
-                        if (nextMatchNumber > gameRules.matchesPerAnte.Value)
+                        if (nextMatchNumber > GetMatchesPerAnte())
                         {
-                            // ante complete
-                            gameState.currentAnte.Value += 1;
-                            gameState.currentMatch.Value = 1;
-                            gameState.anteState.Value = AnteState.Preparation;
+                            gameState.lastAnteResult.Value = Result.Win;
+                            gameState.anteState.Value = AnteState.AnteEnded;
                         }
                         else
                         {
@@ -68,6 +65,7 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
                     }
                     else
                     {
+                        gameState.lastAnteResult.Value = Result.Loss;
                         gameState.anteState.Value = AnteState.AnteEnded;
                     }
                 }
@@ -75,5 +73,14 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
             default:
                 break;
         }
+    }
+
+    int GetMatchesPerAnte()
+    {
+        const int defaultMatchesPerAnte = 5;
+        if (gameRules == null || gameRules.matchesPerAnte.Value <= 0)
+            return defaultMatchesPerAnte;
+
+        return gameRules.matchesPerAnte.Value;
     }
 }

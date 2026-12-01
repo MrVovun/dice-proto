@@ -9,8 +9,8 @@ public class BB_ShopState : Blackboard
     [Serializable]
     public class ShopItemSlot
     {
-        public string id;
-        public GameObject prefab;
+        public string itemId;
+        public GameplayItemDefinition definition;
         public int price;
         public Vector3 position;
     }
@@ -22,11 +22,13 @@ public class BB_ShopState : Blackboard
         public int toInventoryIndex;
     }
 
-    /// <summary>Pool to draw from when refreshing the shop.</summary>
-    public BlackboardValue<List<GameObject>> itemPool = new BlackboardValue<List<GameObject>>();
+    /// <summary>Master item catalog used by the shop and future save/load resolution.</summary>
+    public GameplayItemDatabase itemDatabase;
 
     /// <summary>How many items to roll each refresh.</summary>
     public BlackboardValue<int> itemsPerRoll = new BlackboardValue<int>();
+    public BlackboardValue<int> maxPillSlots = new BlackboardValue<int>();
+    public BlackboardValue<int> maxConsumableSlots = new BlackboardValue<int>();
 
     /// <summary>Current items shown in the shop slots.</summary>
     public BlackboardValue<List<ShopItemSlot>> shopSlots = new BlackboardValue<List<ShopItemSlot>>();
@@ -39,4 +41,10 @@ public class BB_ShopState : Blackboard
 
     /// <summary>Request to move an item from a shop slot to an inventory slot.</summary>
     public BlackboardEvent<MoveRequest> moveRequest = new BlackboardEvent<MoveRequest>();
+
+    /// <summary>Raised after a purchase has been committed.</summary>
+    public BlackboardEvent<ShopItemSlot> itemPurchased = new BlackboardEvent<ShopItemSlot>();
+
+    /// <summary>Raised with a player-facing reason when a purchase cannot be completed.</summary>
+    public BlackboardEvent<string> purchaseRejected = new BlackboardEvent<string>();
 }

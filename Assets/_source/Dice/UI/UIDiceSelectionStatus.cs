@@ -1,3 +1,5 @@
+using System.Collections.Generic;
+using System.Text;
 using UnityEngine;
 using TMPro;
 using BlackboardSource;
@@ -10,19 +12,29 @@ public class UIDiceSelectionStatus : MonoBehaviour
     [SerializeField] PlayerDiceSelectionSystem selection;
     [SerializeField] BB_GameState gameState;
     [SerializeField] BB_GameEvents gameEvents;
+    [SerializeField] BB_ShopState shopState;
     [SerializeField] TMP_Text currentDieText;
     [SerializeField] TMP_Text selectedCountText;
     [SerializeField] TMP_Text phaseText;
     [SerializeField] TMP_Text scoreText;
     [SerializeField] TMP_Text rollResultText;
     [SerializeField] TMP_Text currencyText;
+    [SerializeField] TMP_Text ownedItemsText;
+    [SerializeField] TMP_Text debugHotkeysText;
     bool gameEventsSubscribed;
+    bool shopStateSubscribed;
+
+    const string DebugHotkeys =
+        "DEV KEYS  F6 Win round  |  F7 Lose round  |  F8 Win match  |  F10 +25 cigarettes\n" +
+        "F9 Emergency Ignore  |  F11 Quick Count  |  F12 Heavy Count";
 
     void Awake()
     {
         gameState = gameState.runtimeCopy as BB_GameState;
         if (gameEvents)
             gameEvents = gameEvents.runtimeCopy as BB_GameEvents;
+        if (shopState)
+            shopState = shopState.runtimeCopy as BB_ShopState;
 
         EnsureStatusTexts();
 
@@ -35,21 +47,26 @@ public class UIDiceSelectionStatus : MonoBehaviour
         }
 
         TryBindGameEvents();
+        TryBindShopState();
     }
 
     void Start()
     {
         TryBindGameEvents();
+        TryBindShopState();
     }
 
     void Update()
     {
+        if (!shopStateSubscribed)
+            TryBindShopState();
+
         if (!selection)
             return;
 
         var die = selection.CurrentDie;
         if (currentDieText)
-            currentDieText.text = die ? die.name : "No Die";
+            currentDieText.text = die ? WithoutCloneSuffix(die.name) : "No Die";
         if (selectedCountText)
             selectedCountText.text = $"Selected: {selection.SelectedCount}";
     }
@@ -145,6 +162,12 @@ public class UIDiceSelectionStatus : MonoBehaviour
             rollResultText = FindOrCreateText("rollResultText", new Vector2(0f, -286f), new Vector2(900f, 120f));
         if (!currencyText)
             currencyText = FindOrCreateText("currencyText", new Vector2(420f, 310f), new Vector2(320f, 50f));
+        if (!ownedItemsText)
+            ownedItemsText = FindOrCreateScreenText("ownedItemsText", new Vector2(-40f, -140f), new Vector2(420f, 230f));
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (!debugHotkeysText)
+            debugHotkeysText = FindOrCreateDebugHotkeysText();
+#endif
 
         if (phaseText)
             phaseText.text = string.Empty;
@@ -157,6 +180,19 @@ public class UIDiceSelectionStatus : MonoBehaviour
             currencyText.alignment = TextAlignmentOptions.Right;
             currencyText.text = string.Empty;
         }
+        if (ownedItemsText)
+        {
+            ownedItemsText.alignment = TextAlignmentOptions.TopLeft;
+            ownedItemsText.fontSize = 22f;
+            ownedItemsText.text = "Owned items\nNone";
+        }
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+        if (debugHotkeysText)
+        {
+            debugHotkeysText.raycastTarget = false;
+            debugHotkeysText.text = DebugHotkeys;
+        }
+#endif
     }
 
     void TryBindGameEvents()
@@ -173,6 +209,120 @@ public class UIDiceSelectionStatus : MonoBehaviour
         gameEvents.rollResult.AddListener(OnRollResult);
         gameEvents.roundStart.AddListener(OnRoundStart);
         gameEventsSubscribed = true;
+    }
+
+    void TryBindShopState()
+    {
+        if (shopStateSubscribed)
+            return;
+
+        if (!shopState && BlackboardManager.Instance != null)
+            shopState = BlackboardManager.Instance.GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
+
+        if (!shopState)
+            return;
+
+        shopState.inventorySlots.AddListenerAndUpdate(OnInventoryChanged);
+        shopStateSubscribed = true;
+    }
+
+    void OnDestroy()
+    {
+        if (shopStateSubscribed && shopState)
+            shopState.inventorySlots.RemoveListener(OnInventoryChanged);
+    }
+
+    void OnInventoryChanged(List<BB_ShopState.ShopItemSlot> inventory)
+    {
+        if (!ownedItemsText)
+            return;
+
+        var itemOrder = new List<string>();
+        var itemCounts = new Dictionary<string, int>();
+
+        if (inventory != null)
+        {
+            for (int i = 0; i < inventory.Count; i++)
+            {
+                var slot = inventory[i];
+                if (slot == null)
+                    continue;
+
+                string itemName = GetItemDisplayName(slot);
+                if (!itemCounts.ContainsKey(itemName))
+                {
+                    itemOrder.Add(itemName);
+                    itemCounts[itemName] = 0;
+                }
+                itemCounts[itemName]++;
+            }
+        }
+
+        var text = new StringBuilder("Owned items");
+        if (itemOrder.Count == 0)
+        {
+            text.Append("\nNone");
+        }
+        else
+        {
+            for (int i = 0; i < itemOrder.Count; i++)
+            {
+                string itemName = itemOrder[i];
+                text.Append("\n- ").Append(itemName);
+                if (itemCounts[itemName] > 1)
+                    text.Append(" x").Append(itemCounts[itemName]);
+            }
+        }
+
+        ownedItemsText.text = text.ToString();
+    }
+
+    static string GetItemDisplayName(BB_ShopState.ShopItemSlot slot)
+    {
+        if (slot.definition)
+            return slot.definition.DisplayName;
+        if (!string.IsNullOrWhiteSpace(slot.itemId))
+            return WithoutCloneSuffix(slot.itemId);
+        return "Unknown item";
+    }
+
+    static string WithoutCloneSuffix(string objectName)
+    {
+        const string cloneSuffix = "(Clone)";
+        if (string.IsNullOrEmpty(objectName) || !objectName.EndsWith(cloneSuffix))
+            return objectName;
+
+        return objectName.Substring(0, objectName.Length - cloneSuffix.Length).TrimEnd();
+    }
+
+    TMP_Text FindOrCreateScreenText(string objectName, Vector2 anchoredPosition, Vector2 size)
+    {
+        Transform uiParent = transform.parent ? transform.parent : transform;
+        var existing = uiParent.Find(objectName);
+        if (existing)
+        {
+            var existingTmp = existing.GetComponent<TMP_Text>();
+            if (existingTmp)
+                return existingTmp;
+        }
+
+        var go = new GameObject(objectName, typeof(RectTransform), typeof(TextMeshProUGUI));
+        var rect = go.GetComponent<RectTransform>();
+        rect.SetParent(uiParent, false);
+        rect.anchorMin = new Vector2(1f, 1f);
+        rect.anchorMax = new Vector2(1f, 1f);
+        rect.pivot = new Vector2(1f, 1f);
+        rect.anchoredPosition = anchoredPosition;
+        rect.sizeDelta = size;
+
+        var tmp = go.GetComponent<TextMeshProUGUI>();
+        tmp.alignment = TextAlignmentOptions.TopRight;
+        tmp.fontSize = currentDieText ? currentDieText.fontSize : 24f;
+        tmp.color = currentDieText ? currentDieText.color : Color.white;
+        if (currentDieText != null)
+            tmp.font = currentDieText.font;
+
+        return tmp;
     }
 
     TMP_Text FindOrCreateText(string objectName, Vector2 anchoredPosition, Vector2 size)
@@ -203,4 +353,40 @@ public class UIDiceSelectionStatus : MonoBehaviour
 
         return tmp;
     }
+
+#if UNITY_EDITOR || DEVELOPMENT_BUILD
+    TMP_Text FindOrCreateDebugHotkeysText()
+    {
+        const string objectName = "debugHotkeysText";
+        Transform uiParent = transform.parent ? transform.parent : transform;
+        var existing = uiParent.Find(objectName);
+        if (existing)
+        {
+            var existingTmp = existing.GetComponent<TMP_Text>();
+            if (existingTmp)
+                return existingTmp;
+        }
+
+        var go = new GameObject(objectName, typeof(RectTransform), typeof(TextMeshProUGUI));
+        var rect = go.GetComponent<RectTransform>();
+        rect.SetParent(uiParent, false);
+        rect.anchorMin = Vector2.zero;
+        rect.anchorMax = Vector2.zero;
+        rect.pivot = Vector2.zero;
+        rect.anchoredPosition = new Vector2(24f, 20f);
+        rect.sizeDelta = new Vector2(1120f, 72f);
+
+        var tmp = go.GetComponent<TextMeshProUGUI>();
+        tmp.alignment = TextAlignmentOptions.BottomLeft;
+        tmp.fontSize = 18f;
+        tmp.raycastTarget = false;
+        tmp.color = currentDieText
+            ? new Color(currentDieText.color.r, currentDieText.color.g, currentDieText.color.b, 0.75f)
+            : new Color(1f, 1f, 1f, 0.75f);
+        if (currentDieText != null)
+            tmp.font = currentDieText.font;
+
+        return tmp;
+    }
+#endif
 }

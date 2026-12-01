@@ -3,11 +3,17 @@ using UnityEngine;
 public class RunLoopSystem : SystemBase<BB_Dummy>
 {
     BB_GameState gameState;
+    BB_GameEvents gameEvents;
 
     protected override void Awake()
     {
         base.Awake();
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
+        gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
+
+        if (gameState == null)
+            return;
+
         gameState.gameLoopState.AddListener(OnGameLoopStateChanged);
         gameState.anteState.AddListener(OnAnteStateChanged);
     }
@@ -25,13 +31,17 @@ public class RunLoopSystem : SystemBase<BB_Dummy>
             case AnteState.StartingNewMatch:
                 break;
             case AnteState.AnteEnded:
+                Result result = gameState.lastAnteResult.Value;
                 using (gameState.Scope(this))
                 {
-                    if (gameState.lastAnteResult.Value == Result.Loss)
-                    {
-                        gameState.lastRunResult.Value = Result.Loss;
-                        gameState.runState.Value = RunState.RunEnded;
-                    }
+                    gameState.lastRunResult.Value = result;
+                    gameState.runState.Value = RunState.RunEnded;
+                }
+
+                if (gameEvents != null)
+                {
+                    using (gameEvents.Scope(this))
+                        gameEvents.runEnded.Invoke(result, this);
                 }
                 break;
             default:
@@ -48,9 +58,14 @@ public class RunLoopSystem : SystemBase<BB_Dummy>
             case GameLoopState.Playing:
                 if (gameState.runState.Value == RunState.WaitingToStartRun)
                 {
+                    if (gameEvents != null)
+                    {
+                        using (gameEvents.Scope(this))
+                            gameEvents.runStarted.Invoke(this);
+                    }
+
                     using (gameState.Scope(this))
                     {
-                        gameState.runState.Value = RunState.WaitingToStartRun;
                         gameState.runState.Value = RunState.NewRunStarted;
                         gameState.runState.Value = RunState.RunInProgress;
                     }

@@ -1,18 +1,14 @@
 using System.Collections.Generic;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 /// Handles shop presentation: rolling items, moving them to inventory, and showing refresh visibility.
 public class ShopSystem : SystemBase<BB_ShopState>
 {
-    [System.Serializable]
-    public class ShopItemPrice
-    {
-        public GameObject prefab;
-        public int price = 1;
-    }
-
     const int DefaultRefreshCost = 1;
+    const int DefaultMaxPills = 5;
+    const int DefaultMaxConsumables = 3;
 
     BB_ShopState shopState;
     BB_GameState gameState;
@@ -24,11 +20,9 @@ public class ShopSystem : SystemBase<BB_ShopState>
     [SerializeField] Transform shopItemsParent;
     [SerializeField] Transform inventoryItemsParent;
 
-    [Header("Fallback pool (if BB pool empty)")]
-    [SerializeField] List<GameObject> fallbackPool = new List<GameObject>();
+    [Header("Fallback catalog (if BB catalog is empty)")]
+    [SerializeField] GameplayItemDatabase fallbackDatabase;
     [SerializeField] int defaultItemsPerRoll = 3;
-    [SerializeField] int defaultItemPrice = 1;
-    [SerializeField] List<ShopItemPrice> itemPrices = new List<ShopItemPrice>();
 
     [Header("UI")]
     [SerializeField] GameObject refreshButton;
@@ -64,9 +58,27 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
         if (gameEvents != null)
         {
+            gameEvents.runStarted.AddListener(OnRunStarted);
             gameEvents.shopOpenRequest.AddListener(OnShopOpenRequested);
             gameEvents.shopCloseRequest.AddListener(OnShopCloseRequested);
         }
+    }
+
+    void OnRunStarted()
+    {
+        ClearShopVisuals();
+        ClearInventoryVisuals();
+
+        if (shopState == null)
+            return;
+
+        using (shopState.Scope(this))
+        {
+            shopState.shopSlots.Value = new List<BB_ShopState.ShopItemSlot>();
+            shopState.inventorySlots.Value = new List<BB_ShopState.ShopItemSlot>();
+        }
+
+        UpdateShopControls();
     }
 
     void OnMatchStateChanged(MatchState state)
@@ -108,9 +120,8 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
         ClearShopVisuals();
 
-        List<GameObject> pool = shopState.itemPool.Value;
-        if (pool == null || pool.Count == 0)
-            pool = fallbackPool;
+        GameplayItemDatabase database = shopState.itemDatabase ? shopState.itemDatabase : fallbackDatabase;
+        var pool = database ? database.Items : null;
         if (pool == null || pool.Count == 0)
             return;
 
@@ -126,12 +137,18 @@ public class ShopSystem : SystemBase<BB_ShopState>
         // Simple random pick without removing from pool
         for (int i = 0; i < rollCount; i++)
         {
-            var prefab = pool[Random.Range(0, pool.Count)];
+            var definition = pool[Random.Range(0, pool.Count)];
+            if (!definition || !definition.VisualPrefab)
+            {
+                slots.Add(null);
+                continue;
+            }
+
             var slot = new BB_ShopState.ShopItemSlot()
             {
-                id = prefab ? prefab.name : $"item_{i}",
-                prefab = prefab,
-                price = GetItemPrice(prefab),
+                itemId = definition.ItemId,
+                definition = definition,
+                price = definition.BasePrice,
                 position = (shopSlotAnchors != null && i < shopSlotAnchors.Length && shopSlotAnchors[i]) ? shopSlotAnchors[i].position : Vector3.zero
             };
             slots.Add(slot);
@@ -169,35 +186,45 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
         if (slots == null || request.fromShopIndex < 0 || request.fromShopIndex >= slots.Count)
             return;
-        if (inventorySlotAnchors != null && request.toInventoryIndex >= inventorySlotAnchors.Length)
-            return;
-
-        // Ensure inventory list size
-        while (inventory.Count <= request.toInventoryIndex)
-            inventory.Add(null);
-
         var slot = slots[request.fromShopIndex];
-        if (slot == null || slot.prefab == null)
+        if (slot == null || !slot.definition || !slot.definition.VisualPrefab)
             return;
+
+        if (!CanAddToInventory(slot, inventory, out string rejectionReason))
+        {
+            RejectPurchase(rejectionReason);
+            return;
+        }
+
+        int inventoryIndex = FindAvailableInventoryIndex(inventory, request.toInventoryIndex);
+        while (inventory.Count <= inventoryIndex)
+            inventory.Add(null);
 
         int price = Mathf.Max(0, slot.price);
         if (!TrySpendCurrency(price))
+        {
+            RejectPurchase("Not enough cigarettes.");
             return;
+        }
 
         // Move to inventory
-        slot.position = (inventorySlotAnchors != null && request.toInventoryIndex < inventorySlotAnchors.Length && inventorySlotAnchors[request.toInventoryIndex]) ? inventorySlotAnchors[request.toInventoryIndex].position : Vector3.zero;
-        inventory[request.toInventoryIndex] = slot;
+        slot.position = (inventorySlotAnchors != null && inventoryIndex < inventorySlotAnchors.Length && inventorySlotAnchors[inventoryIndex]) ? inventorySlotAnchors[inventoryIndex].position : Vector3.zero;
+        inventory[inventoryIndex] = slot;
 
         // Clear shop slot and visuals
         slots[request.fromShopIndex] = null;
         DestroyShopVisual(request.fromShopIndex);
-        SpawnInventoryVisual(request.toInventoryIndex, slot);
+        if (inventorySlotAnchors != null && inventoryIndex < inventorySlotAnchors.Length)
+            SpawnInventoryVisual(inventoryIndex, slot);
 
         using (shopState.Scope(this))
         {
             shopState.shopSlots.Value = slots;
             shopState.inventorySlots.Value = inventory;
         }
+
+        using (shopState.Scope(this))
+            shopState.itemPurchased.Invoke(slot, this);
 
         UpdateShopControls();
     }
@@ -234,22 +261,24 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
     void SpawnShopVisual(int index, BB_ShopState.ShopItemSlot slot)
     {
-        if (slot == null || slot.prefab == null)
+        var prefab = slot != null && slot.definition ? slot.definition.VisualPrefab : null;
+        if (!prefab)
             return;
 
         var parent = shopItemsParent ? shopItemsParent : null;
-        var go = GameObject.Instantiate(slot.prefab, slot.position, Quaternion.identity, parent);
+        var go = GameObject.Instantiate(prefab, slot.position, Quaternion.identity, parent);
         EnsureListSize(shopSpawned, index + 1);
         shopSpawned[index] = go;
     }
 
     void SpawnInventoryVisual(int index, BB_ShopState.ShopItemSlot slot)
     {
-        if (slot == null || slot.prefab == null)
+        var prefab = slot != null && slot.definition ? slot.definition.VisualPrefab : null;
+        if (!prefab)
             return;
 
         var parent = inventoryItemsParent ? inventoryItemsParent : null;
-        var go = GameObject.Instantiate(slot.prefab, slot.position, Quaternion.identity, parent);
+        var go = GameObject.Instantiate(prefab, slot.position, Quaternion.identity, parent);
         EnsureListSize(inventorySpawned, index + 1);
         // Destroy any previous instance in that slot
         if (inventorySpawned[index])
@@ -265,6 +294,16 @@ public class ShopSystem : SystemBase<BB_ShopState>
                 GameObject.Destroy(shopSpawned[i]);
         }
         shopSpawned.Clear();
+    }
+
+    void ClearInventoryVisuals()
+    {
+        for (int i = 0; i < inventorySpawned.Count; i++)
+        {
+            if (inventorySpawned[i])
+                GameObject.Destroy(inventorySpawned[i]);
+        }
+        inventorySpawned.Clear();
     }
 
     void DestroyShopVisual(int index)
@@ -283,19 +322,99 @@ public class ShopSystem : SystemBase<BB_ShopState>
             list.Add(null);
     }
 
-    int GetItemPrice(GameObject prefab)
+    bool CanAddToInventory(
+        BB_ShopState.ShopItemSlot candidate,
+        List<BB_ShopState.ShopItemSlot> inventory,
+        out string rejectionReason)
     {
-        if (itemPrices != null)
+        rejectionReason = null;
+        if (candidate == null)
         {
-            for (int i = 0; i < itemPrices.Count; i++)
-            {
-                var item = itemPrices[i];
-                if (item != null && item.prefab == prefab)
-                    return Mathf.Max(0, item.price);
-            }
+            rejectionReason = "Invalid item.";
+            return false;
         }
 
-        return Mathf.Max(0, defaultItemPrice);
+        var definition = candidate.definition;
+        if (!definition)
+        {
+            rejectionReason = "Item definition is missing.";
+            return false;
+        }
+
+        int categoryCount = CountInventoryCategory(inventory, definition.Category);
+        if (definition.Category == GameplayItemCategory.Pill && categoryCount >= GetMaxPills())
+        {
+            rejectionReason = "Insufficient pill space.";
+            return false;
+        }
+        if (definition.Category == GameplayItemCategory.Consumable && categoryCount >= GetMaxConsumables())
+        {
+            rejectionReason = "Insufficient consumable space.";
+            return false;
+        }
+        if (definition.Category == GameplayItemCategory.DieUpgrade)
+        {
+            rejectionReason = "Choose a die before purchasing this upgrade.";
+            return false;
+        }
+        if (definition.Category == GameplayItemCategory.TableRule)
+        {
+            rejectionReason = "Table rules are chosen after winning a match.";
+            return false;
+        }
+
+        return true;
+    }
+
+    static int CountInventoryCategory(List<BB_ShopState.ShopItemSlot> inventory, GameplayItemCategory category)
+    {
+        if (inventory == null)
+            return 0;
+
+        int count = 0;
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            var definition = inventory[i] != null ? inventory[i].definition : null;
+            if (definition && definition.Category == category)
+                count++;
+        }
+        return count;
+    }
+
+    static int FindAvailableInventoryIndex(List<BB_ShopState.ShopItemSlot> inventory, int requestedIndex)
+    {
+        if (inventory == null)
+            return 0;
+        if (requestedIndex >= 0 && (requestedIndex >= inventory.Count || inventory[requestedIndex] == null))
+            return requestedIndex;
+
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            if (inventory[i] == null)
+                return i;
+        }
+        return inventory.Count;
+    }
+
+    int GetMaxPills()
+    {
+        int configured = shopState != null ? shopState.maxPillSlots.Value : 0;
+        return configured > 0 ? configured : DefaultMaxPills;
+    }
+
+    int GetMaxConsumables()
+    {
+        int configured = shopState != null ? shopState.maxConsumableSlots.Value : 0;
+        return configured > 0 ? configured : DefaultMaxConsumables;
+    }
+
+    void RejectPurchase(string reason)
+    {
+        if (shopState == null)
+            return;
+
+        using (shopState.Scope(this))
+            shopState.purchaseRejected.Invoke(reason, this);
     }
 
     int GetRefreshCost()
@@ -350,13 +469,31 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
             go.SetActive(shopping);
 
+            bool hasSlot = slots != null && i >= 0 && i < slots.Count && slots[i] != null && slots[i].definition && slots[i].definition.VisualPrefab;
+            int price = hasSlot ? Mathf.Max(0, slots[i].price) : 0;
+
+            var label = go.GetComponentInChildren<TMP_Text>(true);
+            if (label)
+            {
+                label.enableAutoSizing = true;
+                label.fontSizeMin = 10f;
+                label.fontSizeMax = 20f;
+                label.text = hasSlot ? $"{GetSlotDisplayName(slots[i])} [{price}]" : "Sold";
+            }
+
             var button = go.GetComponent<Button>();
             if (!button)
                 continue;
 
-            bool hasSlot = slots != null && i >= 0 && i < slots.Count && slots[i] != null && slots[i].prefab != null;
-            int price = hasSlot ? Mathf.Max(0, slots[i].price) : 0;
-            button.interactable = shopping && hasSlot && currency >= price;
+            bool hasInventorySpace = !hasSlot || CanAddToInventory(slots[i], shopState.inventorySlots.Value, out _);
+            button.interactable = shopping && hasSlot && hasInventorySpace && currency >= price;
         }
+    }
+
+    static string GetSlotDisplayName(BB_ShopState.ShopItemSlot slot)
+    {
+        if (slot.definition)
+            return slot.definition.DisplayName;
+        return string.IsNullOrWhiteSpace(slot.itemId) ? "Item" : slot.itemId;
     }
 }

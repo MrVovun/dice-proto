@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 /// <summary>
@@ -12,6 +13,7 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
     BB_GameEvents gameEvents;
 
     [SerializeField] float returnToMenuDelay = 2f;
+    [SerializeField] float defeatReturnFallbackDelay = 30f;
 
     protected override void Awake()
     {
@@ -33,7 +35,10 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
         }
 
         if (gameEvents != null)
+        {
             gameEvents.playerDefeat.AddListener(OnPlayerDefeat);
+            gameEvents.runEnded.AddListener(OnRunEnded);
+        }
 
         if (uiState != null)
         {
@@ -53,13 +58,15 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
 
         using (gameState.Scope(this))
         {
-            gameState.gameLoopState.Value = GameLoopState.Playing;
             gameState.runState.Value = RunState.WaitingToStartRun;
             gameState.currentAnte.Value = 1;
             gameState.currentMatch.Value = 1;
             gameState.matchState.Value = MatchState.MatchStarted;
-            gameState.matchState.Value = MatchState.RoundStart;
-            gameState.matchState.Value = MatchState.RoundDeclaration;
+            gameState.currentRound.Value = 1;
+            gameState.playerRoundWins.Value = 0;
+            gameState.opponentRoundWins.Value = 0;
+            gameState.playerSelectedDice.Value = new List<BaseDie>();
+            gameState.opponentSelectedDice.Value = new List<BaseDie>();
             gameState.currentCurrency.Value = GetStartingCurrency();
         }
 
@@ -70,6 +77,10 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
                 uiState.globalUiState.Value = GlobalUIState.Playing;
             }
         }
+
+        // Set this last: RunLoopSystem treats Playing as the single entry point for a run.
+        using (gameState.Scope(this))
+            gameState.gameLoopState.Value = GameLoopState.Playing;
     }
 
     void OnMatchStateChanged(MatchState state)
@@ -87,10 +98,22 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
         if (gameState == null)
             return;
 
-        if (gameState.matchState.Value != MatchState.MatchEnded || gameState.lastMatchResult.Value != Result.Loss)
+        if (gameState.runState.Value != RunState.RunEnded || gameState.lastRunResult.Value != Result.Loss)
             return;
 
         ReturnToMenu();
+    }
+
+    void OnRunEnded(Result result)
+    {
+        CancelInvoke(nameof(ReturnToMenu));
+
+        // A loss owns a kill cinematic. playerDefeat returns as soon as that
+        // cinematic actually finishes; this longer invoke is only a safety net.
+        float delay = result == Result.Loss
+            ? Mathf.Max(returnToMenuDelay, defeatReturnFallbackDelay)
+            : returnToMenuDelay;
+        Invoke(nameof(ReturnToMenu), delay);
     }
 
     void ReturnToMenu()
@@ -110,6 +133,8 @@ public class MainMenuSystem : SystemBase<BB_Dummy>
             gameState.playerRoundWins.Value = 0;
             gameState.opponentRoundWins.Value = 0;
             gameState.currentRound.Value = 1;
+            gameState.playerSelectedDice.Value = new List<BaseDie>();
+            gameState.opponentSelectedDice.Value = new List<BaseDie>();
             gameState.currentCurrency.Value = GetStartingCurrency();
         }
 

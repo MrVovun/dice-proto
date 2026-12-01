@@ -15,28 +15,19 @@ MonoBehaviour:
   color: {r: 1, g: 1, b: 1, a: 1}
   isRuntime: 0
   _serializedMode: 0
-  itemPool:
-    _serializedMode: 0
-    value:
-    - {fileID: 956913946654832200, guid: a3ecbde9c15e81e43b8f39812d0851f2, type: 3}
-    - {fileID: 7486476971209516289, guid: e8826b1712b139f4a8c8df8e5160a9fd, type: 3}
-    - {fileID: 1928412014603381882, guid: d4dae00eb438028488f9aee87b7f8c23, type: 3}
-    - {fileID: 2911082399561294137, guid: eba3c4988ba924f40b035695c63e6050, type: 3}
+  itemDatabase: {fileID: 11400000, guid: f2b6e033f9264bc79e81b6ab65a22c0a, type: 2}
   itemsPerRoll:
+    _serializedMode: 0
+    value: 3
+  maxPillSlots:
+    _serializedMode: 0
+    value: 5
+  maxConsumableSlots:
     _serializedMode: 0
     value: 3
   shopSlots:
     _serializedMode: 0
-    value:
-    - id: 
-      prefab: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-    - id: 
-      prefab: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
-    - id: 
-      prefab: {fileID: 0}
-      position: {x: 0, y: 0, z: 0}
+    value: []
   inventorySlots:
     _serializedMode: 0
     value: []

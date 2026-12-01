@@ -25,8 +25,16 @@ public class BB_GameEvents : Blackboard
         public bool opponentBust;
         public int playerDiceCount;
         public int opponentDiceCount;
+        public List<int> playerValues = new List<int>();
+        public List<int> opponentValues = new List<int>();
     }
     public BlackboardEvent<RoundResult> rollResult = new BlackboardEvent<RoundResult>();
+
+    /// <summary>Raised once after run state has been reset and before the first ante starts.</summary>
+    public BlackboardEvent runStarted = new BlackboardEvent();
+
+    /// <summary>Raised once when a run reaches its terminal win or loss state.</summary>
+    public BlackboardEvent<Result> runEnded = new BlackboardEvent<Result>();
 
     /// <summary>Raised when an opponent is chosen.</summary>
     public BlackboardEvent<OpponentId> opponentChosen = new BlackboardEvent<OpponentId>();

@@ -25,6 +25,7 @@
   <Project Path="ScreenFx.Samples.csproj" />
   <Project Path="Dice.AnimationSystem.csproj" />
   <Project Path="Blackboard.csproj" />
+  <Project Path="Dice.RoundRules.Tests.csproj" />
   <Project Path="Dice.Camera.csproj" />
   <Project Path="Dice.DiceBenchSystem.csproj" />
 </Solution>

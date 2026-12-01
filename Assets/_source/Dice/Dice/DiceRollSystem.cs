@@ -1,9 +1,25 @@
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
 public class DiceRollSystem : SystemBase<BB_Dummy>
 {
+    [SerializeField, Min(0f)] float opponentThrowReleaseDelay = 0.65f;
+
+    [Header("Dice Audio")]
+    [SerializeField] AudioClip diceLaunchSound;
+    [SerializeField, Range(0f, 1f)] float diceLaunchVolume = 0.8f;
+    [SerializeField] AudioClip diceRollingLoop;
+    [SerializeField, Range(0f, 1f)] float diceRollingVolume = 0.55f;
+    [SerializeField, Min(0.01f)] float rollingSpeedForFullVolume = 4f;
+    [SerializeField] AudioClip[] diceImpactSounds;
+    [SerializeField, Range(0f, 1f)] float diceImpactVolume = 0.9f;
+    [SerializeField, Min(0f)] float minimumImpactSpeed = 1.25f;
+    [SerializeField, Min(0.01f)] float impactSpeedForFullVolume = 7f;
+    [SerializeField, Range(0f, 1f)] float diceAudioSpatialBlend = 0.65f;
+    [SerializeField, Range(1, 16)] int impactVoiceCount = 8;
+
     BB_GameState gameState;
     BB_Debug debug;
     BB_GameEvents gameEvents;
@@ -19,6 +35,11 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
     Simulation activeSimulation;
     bool _activeUseDesiredOutcome;
     BB_GameEvents.RoundResult _pendingRoundResult;
+    Coroutine _delayedLaunchCoroutine;
+    AudioSource _diceLaunchSource;
+    AudioSource _diceRollingSource;
+    AudioSource[] _diceImpactSources;
+    int _nextImpactSource;
 
     Scene _lastSimulationScene;
 
@@ -39,6 +60,8 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
 
         if (gameEvents != null)
             gameEvents.rollDiceRequest.AddListener(OnRollDiceRequested);
+
+        CreateDiceAudioSources();
 
         _tablePhysicsRoot = FindFirstObjectByType<TablePhysicsRoot>();
         CacheLauncherMounts();
@@ -108,7 +131,29 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             }
         }
 
+        bool hasOpponentDice = request.opponentDice != null && request.opponentDice.Count > 0;
+        if (hasOpponentDice && opponentThrowReleaseDelay > 0f)
+        {
+            if (_delayedLaunchCoroutine != null)
+                StopCoroutine(_delayedLaunchCoroutine);
+
+            _delayedLaunchCoroutine = StartCoroutine(
+                CoLaunchAfterThrow(diceToLaunch, desired, request.useDesiredOutcome, owners));
+            return;
+        }
+
         LaunchDice(diceToLaunch, desired, request.useDesiredOutcome, owners);
+    }
+
+    IEnumerator CoLaunchAfterThrow(
+        List<BaseDie> diceToLaunch,
+        List<int> desiredOutcomes,
+        bool useDesiredOutcome,
+        List<bool> owners)
+    {
+        yield return new WaitForSeconds(opponentThrowReleaseDelay);
+        _delayedLaunchCoroutine = null;
+        LaunchDice(diceToLaunch, desiredOutcomes, useDesiredOutcome, owners);
     }
 
     void DebugSimulate()
@@ -142,7 +187,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         var layout = GenerateLauncherLayout(diceToLaunch, ownerIsPlayer);
         var sim = Simulate(layout);
         OverrideValues(sim, desiredOutcomes);
-        var result = ComputeRoundResult(sim);
+        var result = ComputeRoundResult(sim, useDesiredOutcome);
         PlaySimulation(sim, useDesiredOutcome, result);
     }
 
@@ -174,6 +219,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             public Quaternion valueOverrideOffsetRotation;
             public int valueAtLastStep;
             public List<StepData> steps = new List<StepData>();
+            public List<ImpactData> impacts = new List<ImpactData>();
         }
 
         public struct StepData
@@ -182,6 +228,13 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             public int step;
             public Vector3 position;
             public Quaternion rotation;
+        }
+
+        public struct ImpactData
+        {
+            public int step;
+            public Vector3 position;
+            public float speed;
         }
 
         public readonly Dictionary<BaseDie, DieData> diceData = new Dictionary<BaseDie, DieData>();
@@ -198,6 +251,24 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         {
             ownership[die] = isPlayer;
         }
+
+        public void AddImpact(BaseDie die, ImpactData impact)
+        {
+            if (!diceData.TryGetValue(die, out DieData data))
+                diceData[die] = data = new DieData();
+
+            // A box-shaped die can report several contacts in one physics step.
+            // Keep the strongest one so one landing produces one audible hit.
+            int lastIndex = data.impacts.Count - 1;
+            if (lastIndex >= 0 && data.impacts[lastIndex].step == impact.step)
+            {
+                if (impact.speed > data.impacts[lastIndex].speed)
+                    data.impacts[lastIndex] = impact;
+                return;
+            }
+
+            data.impacts.Add(impact);
+        }
     }
 
     public void PlaySimulation(Simulation sim, bool useDesiredOutcome, BB_GameEvents.RoundResult roundResult)
@@ -207,6 +278,9 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         sim.currentFixedStep = 0;
         _activeUseDesiredOutcome = useDesiredOutcome;
         _pendingRoundResult = roundResult;
+
+        PlayDiceLaunchAudio();
+        StartDiceRollingAudio();
 
         string values = "Dice Values: ";
         foreach (var pair in sim.diceData)
@@ -246,6 +320,9 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
                 die.transform.rotation = step.rotation;
         }
 
+        PlayDiceImpacts(activeSimulation, activeSimulation.currentFixedStep);
+        UpdateDiceRollingAudio(activeSimulation, activeSimulation.currentFixedStep);
+
         activeSimulation.currentFixedStep++;
 
         if (activeSimulation.currentFixedStep >= activeSimulation.totalSimSteps)
@@ -256,6 +333,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
     {
         var completedSimulation = activeSimulation;
         activeSimulation = null;
+        StopDiceRollingAudio();
 
         if (gameEvents != null && _pendingRoundResult != null)
         {
@@ -272,7 +350,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         }
     }
 
-    BB_GameEvents.RoundResult ComputeRoundResult(Simulation sim)
+    BB_GameEvents.RoundResult ComputeRoundResult(Simulation sim, bool useDesiredOutcome)
     {
         if (sim == null)
             return null;
@@ -297,7 +375,15 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             else
                 opponentDiceCount++;
 
-            int value = data.valueAtLastStep;
+            int value = useDesiredOutcome && data.valueOverride.HasValue
+                ? data.valueOverride.Value
+                : data.valueAtLastStep;
+
+            if (isPlayer)
+                result.playerValues.Add(value);
+            else
+                result.opponentValues.Add(value);
+
             if (value == 1)
             {
                 if (isPlayer)
@@ -383,6 +469,9 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         _activeDiceRB.Clear();
         _simulationOwnership.Clear();
 
+        Simulation sim = new Simulation();
+        int currentSimulationStep = 0;
+
         for (int i = 0; i < layout.entries.Count; i++)
         {
             var entry = layout.entries[i];
@@ -408,10 +497,23 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             _activeDice.Add(physical);
             _activeDiceRB.Add(rigidbody);
             _simulationOwnership[physical] = isPlayer;
+
+            var impactCapture = physical.gameObject.AddComponent<DiceImpactCapture>();
+            impactCapture.onImpact = collision =>
+            {
+                float speed = collision.relativeVelocity.magnitude;
+                Vector3 position = collision.contactCount > 0
+                    ? collision.GetContact(0).point
+                    : physical.transform.position;
+                sim.AddImpact(physical, new Simulation.ImpactData
+                {
+                    step = currentSimulationStep,
+                    position = position,
+                    speed = speed
+                });
+            };
             GenerateLaunchImpulseOnDie(physical, mount);
         }
-
-        Simulation sim = new Simulation();
 
         bool allAsleep()
         {
@@ -430,6 +532,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
 
         while (!allAsleep() && simTime < maxSimTime)
         {
+            currentSimulationStep = simSteps;
             simulationPhysicsScene.Simulate(fixedStep);
             for (int i = 0; i < _activeDiceRB.Count; i++)
             {
@@ -484,6 +587,122 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         sim.totalSimSteps = simSteps;
         sim.simTimeStep = fixedStep;
         return sim;
+    }
+
+    void CreateDiceAudioSources()
+    {
+        _diceLaunchSource = CreateDiceAudioSource("Dice Launch Audio", 0f, false);
+        _diceRollingSource = CreateDiceAudioSource("Dice Rolling Audio", diceAudioSpatialBlend, true);
+
+        int voiceCount = Mathf.Clamp(impactVoiceCount, 1, 16);
+        _diceImpactSources = new AudioSource[voiceCount];
+        for (int i = 0; i < voiceCount; i++)
+            _diceImpactSources[i] = CreateDiceAudioSource($"Dice Impact Audio {i + 1}", diceAudioSpatialBlend, false);
+    }
+
+    AudioSource CreateDiceAudioSource(string sourceName, float spatialBlend, bool loop)
+    {
+        var audioObject = new GameObject(sourceName);
+        audioObject.transform.SetParent(transform, false);
+        var source = audioObject.AddComponent<AudioSource>();
+        source.playOnAwake = false;
+        source.loop = loop;
+        source.spatialBlend = spatialBlend;
+        return source;
+    }
+
+    void PlayDiceLaunchAudio()
+    {
+        if (_diceLaunchSource && diceLaunchSound)
+            _diceLaunchSource.PlayOneShot(diceLaunchSound, diceLaunchVolume);
+    }
+
+    void StartDiceRollingAudio()
+    {
+        if (!_diceRollingSource || !diceRollingLoop)
+            return;
+
+        _diceRollingSource.clip = diceRollingLoop;
+        _diceRollingSource.volume = 0f;
+        _diceRollingSource.Play();
+    }
+
+    void UpdateDiceRollingAudio(Simulation simulation, int stepIndex)
+    {
+        if (!_diceRollingSource || !_diceRollingSource.isPlaying || simulation == null || stepIndex <= 0)
+            return;
+
+        float totalSpeed = 0f;
+        int movingDice = 0;
+        Vector3 averagePosition = Vector3.zero;
+        foreach (var pair in simulation.diceData)
+        {
+            var steps = pair.Value.steps;
+            if (stepIndex >= steps.Count)
+                continue;
+
+            float speed = Vector3.Distance(steps[stepIndex].position, steps[stepIndex - 1].position) /
+                          Mathf.Max(simulation.simTimeStep, 0.0001f);
+            totalSpeed += speed;
+            averagePosition += steps[stepIndex].position;
+            movingDice++;
+        }
+
+        if (movingDice == 0)
+            return;
+
+        averagePosition /= movingDice;
+        _diceRollingSource.transform.position = averagePosition;
+        float averageSpeed = totalSpeed / movingDice;
+        float targetVolume = Mathf.Clamp01(averageSpeed / rollingSpeedForFullVolume) * diceRollingVolume;
+        _diceRollingSource.volume = Mathf.MoveTowards(
+            _diceRollingSource.volume, targetVolume, Time.fixedDeltaTime * 5f);
+    }
+
+    void StopDiceRollingAudio()
+    {
+        if (!_diceRollingSource)
+            return;
+
+        _diceRollingSource.Stop();
+        _diceRollingSource.volume = 0f;
+    }
+
+    void PlayDiceImpacts(Simulation simulation, int stepIndex)
+    {
+        if (simulation == null || diceImpactSounds == null || diceImpactSounds.Length == 0 ||
+            _diceImpactSources == null || _diceImpactSources.Length == 0)
+            return;
+
+        foreach (var pair in simulation.diceData)
+        {
+            var impacts = pair.Value.impacts;
+            for (int i = 0; i < impacts.Count; i++)
+            {
+                var impact = impacts[i];
+                if (impact.step < stepIndex)
+                    continue;
+                if (impact.step > stepIndex)
+                    break;
+                if (impact.speed < minimumImpactSpeed)
+                    continue;
+
+                PlayDiceImpact(impact);
+            }
+        }
+    }
+
+    void PlayDiceImpact(Simulation.ImpactData impact)
+    {
+        AudioClip clip = diceImpactSounds[Random.Range(0, diceImpactSounds.Length)];
+        if (!clip)
+            return;
+
+        var source = _diceImpactSources[_nextImpactSource];
+        _nextImpactSource = (_nextImpactSource + 1) % _diceImpactSources.Length;
+        source.transform.position = impact.position;
+        float strength = Mathf.InverseLerp(minimumImpactSpeed, impactSpeedForFullVolume, impact.speed);
+        source.PlayOneShot(clip, Mathf.Lerp(diceImpactVolume * 0.25f, diceImpactVolume, strength));
     }
 
     public LauncherLayout GenerateLauncherLayout(List<BaseDie> list, List<bool> owners = null)
@@ -609,5 +828,26 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
 
         float finalAngularForce = impulseSettings.angularForce + Random.Range(0, impulseSettings.angularForceRandomDeviation);
         rb.AddRelativeTorque(Random.insideUnitSphere.normalized * finalAngularForce, impulseSettings.forceMode);
+    }
+
+    void OnDestroy()
+    {
+        if (gameEvents != null)
+            gameEvents.rollDiceRequest.RemoveListener(OnRollDiceRequested);
+
+        if (_delayedLaunchCoroutine != null)
+            StopCoroutine(_delayedLaunchCoroutine);
+
+        StopDiceRollingAudio();
+    }
+}
+
+sealed class DiceImpactCapture : MonoBehaviour
+{
+    public System.Action<Collision> onImpact;
+
+    void OnCollisionEnter(Collision collision)
+    {
+        onImpact?.Invoke(collision);
     }
 }
