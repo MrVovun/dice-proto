@@ -7,6 +7,7 @@ public class UIPlaying : MonoBehaviour
     [SerializeField] BB_GameState gameState;
 
     bool shoppingActive;
+    bool gameplayHudHidden;
     GlobalUIState currentGlobalState;
 
     private void Awake()
@@ -15,8 +16,10 @@ public class UIPlaying : MonoBehaviour
         uiState = uiState.runtimeCopy as BB_UIState;
 
         uiState.globalUiState.AddListenerAndUpdate(OnGlobalUIStateChanged);
+        uiState.gameplayHudHidden.AddListenerAndUpdate(OnGameplayHudHiddenChanged);
         gameState.matchState.AddListener(OnMatchStateChanged);
         gameObject.SetActive(false);
+        UpdateVisibility();
     }
 
     private void OnGlobalUIStateChanged(GlobalUIState state)
@@ -31,9 +34,29 @@ public class UIPlaying : MonoBehaviour
         UpdateVisibility();
     }
 
+    private void OnGameplayHudHiddenChanged(bool hidden)
+    {
+        gameplayHudHidden = hidden;
+        UpdateVisibility();
+    }
+
     private void UpdateVisibility()
     {
-        bool shouldShow = currentGlobalState == GlobalUIState.Playing && !shoppingActive;
+        bool shouldShow = currentGlobalState == GlobalUIState.Playing &&
+                          !shoppingActive &&
+                          !gameplayHudHidden;
         gameObject.SetActive(shouldShow);
+    }
+
+    private void OnDestroy()
+    {
+        if (uiState != null)
+        {
+            uiState.globalUiState.RemoveListener(OnGlobalUIStateChanged);
+            uiState.gameplayHudHidden.RemoveListener(OnGameplayHudHiddenChanged);
+        }
+
+        if (gameState != null)
+            gameState.matchState.RemoveListener(OnMatchStateChanged);
     }
 }

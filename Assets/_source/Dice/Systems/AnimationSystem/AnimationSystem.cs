@@ -2,6 +2,7 @@ using UnityEngine;
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine.Playables;
+using UnityEngine.Serialization;
 
 /// Minimal animation system for the trailer beats
 public class AnimationSystem : SystemBase<BB_Dummy>
@@ -16,12 +17,20 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         [Range(0f, 1f)] public float killVolume = 1f;
         [Tooltip("Seconds relative to the kill animation. Positive delays the sound; negative gives the sound a pre-roll before the animation starts.")]
         [Range(-5f, 5f)] public float killDelay = 0f;
+        [Tooltip("Played when the shopkeeper Jester executes this opponent after the player wins.")]
+        public AudioClip defeatSound = null;
+        [Range(0f, 1f)] public float defeatVolume = 1f;
+        [Tooltip("Seconds from the start of Jester's shooting animation, independent of when the victim begins falling.")]
+        [Min(0f)] public float defeatDelay = 0f;
+        [Tooltip("If enabled, opponent progression waits until the entire defeat clip has finished playing.")]
+        public bool forceDefeatSoundToEnd = false;
     }
 
     BB_AnimationState animationState;
     BB_GameEvents gameEvents;
     BB_GameState gameState;
     BB_CameraState cameraState;
+    BB_UIState uiState;
 
     [SerializeField] Animator[] opponentAnimators;
     [SerializeField] RuntimeAnimatorController[] opponentFallbackControllers;
@@ -30,10 +39,36 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     [SerializeField] string defaultOpponentTrigger = "Idle";
     [SerializeField] string opponentThrowState = "Throw";
     [SerializeField] GameObject[] opponentVisuals;
-    [SerializeField] GameObject shopkeeperJester; 
+    [SerializeField] GameObject shopkeeperJester;
     [SerializeField] PlayableDirector[] opponentKillCamDirectors;
     [SerializeField] float fallbackDefeatAnimationDuration = 3f;
     [SerializeField] float defeatAnimationExtraDelay = 0.1f;
+
+    [Header("Shopkeeper Execution")]
+    [SerializeField] Animator shopkeeperJesterAnimator;
+    [SerializeField] string shopkeeperIdleState = "Idle";
+    [SerializeField] string shopkeeperShootState = "Shoot";
+    [SerializeField] GameObject shopkeeperWeapon;
+    [SerializeField] GameObject shopkeeperBlackboard;
+    [FormerlySerializedAs("shopkeeperShotVfxTime")]
+    [SerializeField, Min(0f), Tooltip("Seconds after the shooting animation starts. At this moment the muzzle VFX fires and the victim begins falling.")]
+    float shopkeeperShotTime = 1f;
+    [SerializeField, Min(0f), Tooltip("Extra hold after the shooter and victim animations finish, before the body disappears and progression continues.")]
+    float shopkeeperPostExecutionDelay = 0.25f;
+    [SerializeField, Tooltip("Freeze Jester on a chosen frame of the shooting animation until the execution finishes.")]
+    bool freezeShopkeeperDuringExecution = true;
+    [SerializeField, Min(0f), Tooltip("Seconds from the start of Jester's shooting animation at which his current pose is frozen.")]
+    float shopkeeperFreezeTime = 1.1f;
+
+    [Header("Shopkeeper Execution Camera")]
+    [SerializeField] bool useShopkeeperExecutionCamera = true;
+    [SerializeField] Transform shopkeeperGunCameraPose;
+    [SerializeField, Min(0f), Tooltip("Seconds spent transitioning from the gameplay camera to the gun pose.")]
+    float shopkeeperGunCameraMoveDuration = 0.25f;
+    [SerializeField, Min(0f), Tooltip("Seconds the camera remains focused on the gun after completing the transition, before returning to the table camera.")]
+    float shopkeeperGunCameraFocusDuration = 1.5f;
+    [SerializeField, Min(0f), Tooltip("Seconds spent transitioning from the gun camera back to its original gameplay position.")]
+    float shopkeeperGunCameraReturnDuration = 0.25f;
 
     [Header("Jester Kill VFX")]
     [SerializeField] string jesterShotVfxObjectName = "HitDustExplosion";
@@ -56,6 +91,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     };
 
     Coroutine defeatSequenceCoroutine;
+    Coroutine opponentExecutionCoroutine;
     Coroutine killPreRollCoroutine;
     Coroutine jesterShotVfxCoroutine;
     PlayableDirector activeKillCamDirector;
@@ -68,7 +104,13 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     AudioSource ambienceSource;
     AudioSource opponentIdleSource;
     AudioSource opponentKillSource;
+    AudioSource opponentDefeatSource;
     Coroutine delayedKillSoundCoroutine;
+    Coroutine delayedDefeatSoundCoroutine;
+    Coroutine shopkeeperCameraCoroutine;
+    Coroutine shopkeeperFreezeCoroutine;
+    float forcedDefeatSoundEndTime;
+    bool isDestroying;
 
     sealed class PropRendererState
     {
@@ -83,6 +125,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         cameraState = GetBlackboard(DiceBlackboards.CameraState) as BB_CameraState;
+        uiState = GetBlackboard(DiceBlackboards.UIState) as BB_UIState;
         CreateAudioSources();
         StartWorldAudio();
 
@@ -125,6 +168,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         }
 
         UpdateShopkeeperVisibility();
+        PlayShopkeeperIdle();
         StopJesterShotVfx();
         HideCinematicProps(opponent);
         PlayOpponentIdle(opponent);
@@ -167,6 +211,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
                 HideCinematicProps(animationState.currentOpponent.Value);
                 PlayOpponentIdle(animationState.currentOpponent.Value);
             }
+            PlayShopkeeperIdle();
             PlayIdleForCurrentOpponent();
             return;
         }
@@ -180,8 +225,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         switch (state)
         {
             case MatchState.MatchEnded when result == Result.Win:
-                if (opp && opp.runtimeAnimatorController != null)
-                    TryPlayRequestedAnimation(opp, opponentLoseTrigger, false);
+                BeginOpponentExecution(currentOpponent, opp);
                 break;
             case MatchState.MatchEnded when result == Result.Loss:
                 float killPreRoll = PlayOpponentKillSound(currentOpponent);
@@ -206,8 +250,97 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         BeginOpponentDefeat(opponent);
     }
 
+    void BeginOpponentExecution(OpponentId opponent, Animator victim)
+    {
+        SetGameplayHudHidden(true);
+
+        if (opponentExecutionCoroutine != null)
+            StopCoroutine(opponentExecutionCoroutine);
+
+        if (opponentIdleSource)
+            opponentIdleSource.Stop();
+        forcedDefeatSoundEndTime = 0f;
+        if (opponent != OpponentId.Jester)
+            ScheduleOpponentDefeatSound(opponent);
+
+        Animator shooter = null;
+        if (opponent != OpponentId.Jester)
+        {
+            shooter = GetShopkeeperAnimator();
+            if (shooter)
+            {
+                PrepareShopkeeperShotVfx();
+                SetShopkeeperExecutionProps(true);
+                TryPlayRequestedAnimation(shooter, shopkeeperShootState, false);
+                StartShopkeeperPoseFreeze(shooter);
+                StartShopkeeperShotVfx();
+                StartShopkeeperExecutionCamera();
+            }
+        }
+
+        GameObject victimVisual = GetOpponentVisual(opponent);
+        opponentExecutionCoroutine = StartCoroutine(
+            CoOpponentExecution(opponent, victim, shooter, victimVisual));
+    }
+
+    IEnumerator CoOpponentExecution(
+        OpponentId opponent,
+        Animator victim,
+        Animator shooter,
+        GameObject victimVisual)
+    {
+        // A non-Jester victim reacts at the actual shot cue rather than when
+        // the shooter first begins raising the gun.
+        float victimDelay = opponent != OpponentId.Jester && shooter
+            ? Mathf.Max(0f, shopkeeperShotTime)
+            : 0f;
+        if (victimDelay > 0f)
+            yield return new WaitForSecondsRealtime(victimDelay);
+
+        bool victimPlayed = victim && victim.runtimeAnimatorController != null &&
+                            TryPlayRequestedAnimation(victim, opponentLoseTrigger, false);
+
+        // Animator state information is updated on the next frame after Play.
+        yield return null;
+
+        float duration = Mathf.Max(
+            GetRemainingAnimationDuration(victimPlayed ? victim : null),
+            GetRemainingAnimationDuration(shooter));
+        if (duration <= 0f)
+            duration = Mathf.Max(0.1f, fallbackDefeatAnimationDuration);
+
+        yield return new WaitForSecondsRealtime(duration);
+        if (shopkeeperPostExecutionDelay > 0f)
+            yield return new WaitForSecondsRealtime(shopkeeperPostExecutionDelay);
+
+        float forcedSoundWait = forcedDefeatSoundEndTime - Time.realtimeSinceStartup;
+        if (forcedSoundWait > 0f)
+            yield return new WaitForSecondsRealtime(forcedSoundWait);
+
+        if (victimVisual)
+            victimVisual.SetActive(false);
+
+        StopShopkeeperExecutionCamera(true);
+        StopShopkeeperPoseFreeze(true);
+        StopJesterShotVfx();
+        SetShopkeeperExecutionProps(false);
+        if (opponent != OpponentId.Jester)
+            PlayShopkeeperIdle();
+
+        opponentExecutionCoroutine = null;
+        if (gameEvents != null)
+        {
+            using (gameEvents.Scope(this))
+                gameEvents.opponentDefeatComplete.Invoke(this);
+        }
+
+        SetGameplayHudHidden(false);
+    }
+
     void BeginOpponentDefeat(OpponentId opponent)
     {
+        SetGameplayHudHidden(true);
+
         Animator opp = GetAnimatorForOpponent(opponent);
         RestoreCinematicProps(opponent);
         var killCamDirector = GetKillCamDirectorForOpponent(opponent);
@@ -220,6 +353,22 @@ public class AnimationSystem : SystemBase<BB_Dummy>
             killCamDirector = PlayKillCam(killCamDirector);
             if (opponent == OpponentId.Jester && killCamDirector != null)
                 StartJesterShotVfx();
+        }
+        else if (opponent == OpponentId.Employee)
+        {
+            // The Employee does not kill the player himself. The shopkeeper
+            // Jester fires from beside the player's chair.
+            var shooter = GetShopkeeperAnimator();
+            if (shooter)
+            {
+                PrepareShopkeeperShotVfx();
+                SetShopkeeperExecutionProps(true);
+                playedAnimatorFallback = TryPlayRequestedAnimation(
+                    shooter, shopkeeperShootState, false);
+                StartShopkeeperPoseFreeze(shooter);
+                StartShopkeeperShotVfx();
+                opp = shooter;
+            }
         }
         else if (opp && opp.runtimeAnimatorController != null)
         {
@@ -244,12 +393,49 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         jesterShotVfxCoroutine = StartCoroutine(CoPlayJesterShotVfx(particles));
     }
 
+    void StartShopkeeperShotVfx()
+    {
+        StopJesterShotVfx();
+        var particles = PrepareShopkeeperShotVfx();
+        if (particles.Length == 0)
+            return;
+
+        jesterShotVfxCoroutine = StartCoroutine(
+            CoPlayJesterShotVfx(particles, new[] { Mathf.Max(0f, shopkeeperShotTime) }));
+    }
+
+    ParticleSystem[] PrepareShopkeeperShotVfx()
+    {
+        var particles = FindShotParticles(shopkeeperJester);
+        for (int i = 0; i < particles.Length; i++)
+        {
+            var particle = particles[i];
+            if (!particle)
+                continue;
+
+            // The revolver is enabled at the start of the animation. Prevent
+            // its muzzle particles from auto-playing or looping on OnEnable;
+            // the timed shot cue below is their sole playback authority.
+            var main = particle.main;
+            main.playOnAwake = false;
+            main.loop = false;
+            particle.Stop(false, ParticleSystemStopBehavior.StopEmittingAndClear);
+        }
+
+        return particles;
+    }
+
     IEnumerator CoPlayJesterShotVfx(ParticleSystem[] particles)
     {
+        yield return CoPlayJesterShotVfx(particles, jesterShotVfxTimes);
+    }
+
+    IEnumerator CoPlayJesterShotVfx(ParticleSystem[] particles, float[] cueTimes)
+    {
         float previousTime = 0f;
-        for (int i = 0; i < jesterShotVfxTimes.Length; i++)
+        for (int i = 0; i < cueTimes.Length; i++)
         {
-            float cueTime = Mathf.Max(previousTime, jesterShotVfxTimes[i]);
+            float cueTime = Mathf.Max(previousTime, cueTimes[i]);
             float wait = cueTime - previousTime;
             if (wait > 0f)
                 yield return new WaitForSecondsRealtime(wait);
@@ -279,6 +465,12 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         }
 
         var particles = FindJesterShotParticles();
+        StopParticles(particles);
+        StopParticles(FindShotParticles(shopkeeperJester));
+    }
+
+    static void StopParticles(ParticleSystem[] particles)
+    {
         for (int i = 0; i < particles.Length; i++)
         {
             if (particles[i])
@@ -288,11 +480,15 @@ public class AnimationSystem : SystemBase<BB_Dummy>
 
     ParticleSystem[] FindJesterShotParticles()
     {
-        int index = (int)OpponentId.Jester;
-        if (opponentVisuals == null || index < 0 || index >= opponentVisuals.Length || !opponentVisuals[index])
+        return FindShotParticles(GetOpponentVisual(OpponentId.Jester));
+    }
+
+    ParticleSystem[] FindShotParticles(GameObject root)
+    {
+        if (!root)
             return System.Array.Empty<ParticleSystem>();
 
-        var transforms = opponentVisuals[index].GetComponentsInChildren<Transform>(true);
+        var transforms = root.GetComponentsInChildren<Transform>(true);
         for (int i = 0; i < transforms.Length; i++)
         {
             var candidate = transforms[i];
@@ -346,12 +542,219 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         shopkeeperJester.SetActive(showShopkeeper);
     }
 
+    Animator GetShopkeeperAnimator()
+    {
+        if (!shopkeeperJester)
+            return null;
+
+        if (!shopkeeperJesterAnimator)
+            shopkeeperJesterAnimator = shopkeeperJester.GetComponentInChildren<Animator>(true);
+        if (!shopkeeperJesterAnimator)
+            return null;
+
+        var controller = Resources.Load<RuntimeAnimatorController>(
+            "OpponentAnimation/ShopkeeperJester");
+        if (controller != null && shopkeeperJesterAnimator.runtimeAnimatorController != controller)
+            shopkeeperJesterAnimator.runtimeAnimatorController = controller;
+
+        return shopkeeperJesterAnimator;
+    }
+
+    void PlayShopkeeperIdle()
+    {
+        var animator = GetShopkeeperAnimator();
+        if (!animator || !animator.gameObject.activeInHierarchy)
+            return;
+
+        StopShopkeeperPoseFreeze(true);
+        SetShopkeeperExecutionProps(false);
+        TryPlayRequestedAnimation(animator, shopkeeperIdleState, false);
+    }
+
+    void StartShopkeeperPoseFreeze(Animator animator)
+    {
+        StopShopkeeperPoseFreeze(true);
+        if (!freezeShopkeeperDuringExecution || !animator)
+            return;
+
+        shopkeeperFreezeCoroutine = StartCoroutine(
+            CoFreezeShopkeeperPose(animator, Mathf.Max(0f, shopkeeperFreezeTime)));
+    }
+
+    IEnumerator CoFreezeShopkeeperPose(Animator animator, float delay)
+    {
+        if (delay > 0f)
+            yield return new WaitForSecondsRealtime(delay);
+
+        shopkeeperFreezeCoroutine = null;
+        if (animator && animator.isActiveAndEnabled)
+            animator.speed = 0f;
+    }
+
+    void StopShopkeeperPoseFreeze(bool restoreSpeed)
+    {
+        if (shopkeeperFreezeCoroutine != null)
+        {
+            StopCoroutine(shopkeeperFreezeCoroutine);
+            shopkeeperFreezeCoroutine = null;
+        }
+
+        if (restoreSpeed && shopkeeperJesterAnimator)
+            shopkeeperJesterAnimator.speed = 1f;
+    }
+
+    void SetShopkeeperExecutionProps(bool executing)
+    {
+        if (shopkeeperWeapon)
+            shopkeeperWeapon.SetActive(executing);
+        if (shopkeeperBlackboard)
+            shopkeeperBlackboard.SetActive(!executing);
+    }
+
+    void StartShopkeeperExecutionCamera()
+    {
+        StopShopkeeperExecutionCamera(false);
+        if (!useShopkeeperExecutionCamera || cameraState == null || !shopkeeperGunCameraPose)
+            return;
+
+        using (cameraState.Scope(this))
+            cameraState.cameraState.Value = CameraState.ControlledByCutscene;
+
+        shopkeeperCameraCoroutine = StartCoroutine(CoShopkeeperExecutionCamera());
+    }
+
+    IEnumerator CoShopkeeperExecutionCamera()
+    {
+        // Allow state-bound gameplay cameras to deactivate first.
+        yield return null;
+
+        var outputCamera = Camera.main;
+        if (!outputCamera)
+        {
+            shopkeeperCameraCoroutine = null;
+            yield break;
+        }
+
+        Transform cameraTransform = outputCamera.transform;
+        Vector3 gameplayPosition = cameraTransform.position;
+        Quaternion gameplayRotation = cameraTransform.rotation;
+
+        yield return MoveCameraToPose(
+            cameraTransform, shopkeeperGunCameraPose, shopkeeperGunCameraMoveDuration);
+
+        float focusElapsed = 0f;
+        while (focusElapsed < shopkeeperGunCameraFocusDuration)
+        {
+            ApplyCameraPose(cameraTransform, shopkeeperGunCameraPose);
+            focusElapsed += Time.unscaledDeltaTime;
+            yield return null;
+        }
+
+        yield return MoveCameraToPose(
+            cameraTransform,
+            gameplayPosition,
+            gameplayRotation,
+            shopkeeperGunCameraReturnDuration);
+
+        shopkeeperCameraCoroutine = null;
+        RestoreDefaultGameplayCamera();
+    }
+
+    static IEnumerator MoveCameraToPose(Transform cameraTransform, Transform target, float duration)
+    {
+        if (!cameraTransform || !target)
+            yield break;
+
+        yield return MoveCameraToPose(
+            cameraTransform, target.position, target.rotation, duration);
+    }
+
+    static IEnumerator MoveCameraToPose(
+        Transform cameraTransform,
+        Vector3 targetPosition,
+        Quaternion targetRotation,
+        float duration)
+    {
+        if (!cameraTransform)
+            yield break;
+
+        Vector3 startPosition = cameraTransform.position;
+        Quaternion startRotation = cameraTransform.rotation;
+        if (duration <= 0f)
+        {
+            cameraTransform.SetPositionAndRotation(targetPosition, targetRotation);
+            yield break;
+        }
+
+        float elapsed = 0f;
+        while (elapsed < duration && cameraTransform)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            float linear = Mathf.Clamp01(elapsed / duration);
+            float eased = linear * linear * (3f - 2f * linear);
+            cameraTransform.position = Vector3.Lerp(startPosition, targetPosition, eased);
+            cameraTransform.rotation = Quaternion.Slerp(startRotation, targetRotation, eased);
+            yield return null;
+        }
+
+        if (cameraTransform)
+            cameraTransform.SetPositionAndRotation(targetPosition, targetRotation);
+    }
+
+    static void ApplyCameraPose(Transform cameraTransform, Transform pose)
+    {
+        if (!cameraTransform || !pose)
+            return;
+
+        cameraTransform.SetPositionAndRotation(pose.position, pose.rotation);
+    }
+
+    void StopShopkeeperExecutionCamera(bool restoreDefault)
+    {
+        if (shopkeeperCameraCoroutine != null)
+        {
+            StopCoroutine(shopkeeperCameraCoroutine);
+            shopkeeperCameraCoroutine = null;
+        }
+
+        if (restoreDefault)
+            RestoreDefaultGameplayCamera();
+    }
+
+    void RestoreDefaultGameplayCamera()
+    {
+        if (isDestroying || cameraState == null)
+            return;
+
+        using (cameraState.Scope(this))
+            cameraState.cameraState.Value = CameraState.LockedOnTable;
+    }
+
+    void SetGameplayHudHidden(bool hidden)
+    {
+        if (isDestroying || uiState == null || uiState.gameplayHudHidden.Value == hidden)
+            return;
+
+        using (uiState.Scope(this))
+            uiState.gameplayHudHidden.Value = hidden;
+    }
+
+    GameObject GetOpponentVisual(OpponentId opponent)
+    {
+        int index = (int)opponent;
+        if (opponentVisuals == null || index < 0 || index >= opponentVisuals.Length)
+            return null;
+
+        return opponentVisuals[index];
+    }
+
     void CreateAudioSources()
     {
         musicSource = CreateAudioSource("Music", 0f, true);
         ambienceSource = CreateAudioSource("Ambience", 0f, true);
         opponentIdleSource = CreateAudioSource("Opponent Idle", opponentSpatialBlend, true);
         opponentKillSource = CreateAudioSource("Opponent Kill", opponentSpatialBlend, false);
+        opponentDefeatSource = CreateAudioSource("Opponent Defeat", opponentSpatialBlend, false);
     }
 
     AudioSource CreateAudioSource(string sourceName, float spatialBlend, bool loop)
@@ -386,8 +789,11 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     void PlayOpponentIdle(OpponentId opponent)
     {
         StopDelayedKillSound();
+        StopDelayedDefeatSound();
         if (opponentKillSource)
             opponentKillSource.Stop();
+        if (opponentDefeatSource)
+            opponentDefeatSource.Stop();
 
         var audio = GetOpponentAudio(opponent);
         if (audio == null)
@@ -430,6 +836,44 @@ public class AnimationSystem : SystemBase<BB_Dummy>
             opponentKillSource.PlayOneShot(clip, volume);
     }
 
+    void ScheduleOpponentDefeatSound(OpponentId opponent)
+    {
+        StopDelayedDefeatSound();
+        if (opponentDefeatSource)
+            opponentDefeatSource.Stop();
+
+        var audio = GetOpponentAudio(opponent);
+        if (audio == null || !audio.defeatSound || !opponentDefeatSource)
+            return;
+
+        PositionOpponentAudio(opponentDefeatSource, opponent);
+        // Defeat audio is authored against the shooter performance, not the
+        // delayed victim reaction. Zero means the first frame of Jester's clip.
+        float delayFromExecutionStart = Mathf.Max(0f, audio.defeatDelay);
+        if (audio.forceDefeatSoundToEnd)
+        {
+            forcedDefeatSoundEndTime = Time.realtimeSinceStartup +
+                                        delayFromExecutionStart +
+                                        Mathf.Max(0f, audio.defeatSound.length);
+        }
+        if (delayFromExecutionStart <= 0f)
+        {
+            opponentDefeatSource.PlayOneShot(audio.defeatSound, audio.defeatVolume);
+            return;
+        }
+
+        delayedDefeatSoundCoroutine = StartCoroutine(CoPlayDefeatSound(
+            audio.defeatSound, audio.defeatVolume, delayFromExecutionStart));
+    }
+
+    IEnumerator CoPlayDefeatSound(AudioClip clip, float volume, float delay)
+    {
+        yield return new WaitForSecondsRealtime(delay);
+        delayedDefeatSoundCoroutine = null;
+        if (opponentDefeatSource && clip)
+            opponentDefeatSource.PlayOneShot(clip, volume);
+    }
+
     void StopDelayedKillSound()
     {
         if (delayedKillSoundCoroutine == null)
@@ -437,6 +881,15 @@ public class AnimationSystem : SystemBase<BB_Dummy>
 
         StopCoroutine(delayedKillSoundCoroutine);
         delayedKillSoundCoroutine = null;
+    }
+
+    void StopDelayedDefeatSound()
+    {
+        if (delayedDefeatSoundCoroutine == null)
+            return;
+
+        StopCoroutine(delayedDefeatSoundCoroutine);
+        delayedDefeatSoundCoroutine = null;
     }
 
     OpponentAudioSet GetOpponentAudio(OpponentId opponent)
@@ -759,12 +1212,16 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         RestoreTemporaryKillCamBindings();
         activeKillCamDirector = null;
         defeatSequenceCoroutine = null;
+        StopShopkeeperPoseFreeze(true);
+        SetShopkeeperExecutionProps(false);
 
         if (gameEvents != null)
         {
             using (gameEvents.Scope(this))
                 gameEvents.playerDefeat.Invoke(this);
         }
+
+        SetGameplayHudHidden(false);
 
     }
 
@@ -885,7 +1342,10 @@ public class AnimationSystem : SystemBase<BB_Dummy>
 
     void ResetCinematicPlayback(bool resetAnimators)
     {
+        StopShopkeeperExecutionCamera(true);
+        StopShopkeeperPoseFreeze(true);
         StopJesterShotVfx();
+        forcedDefeatSoundEndTime = 0f;
 
         if (killPreRollCoroutine != null)
         {
@@ -899,6 +1359,12 @@ public class AnimationSystem : SystemBase<BB_Dummy>
             defeatSequenceCoroutine = null;
         }
 
+        if (opponentExecutionCoroutine != null)
+        {
+            StopCoroutine(opponentExecutionCoroutine);
+            opponentExecutionCoroutine = null;
+        }
+
         if (opponentKillCamDirectors != null)
         {
             for (int i = 0; i < opponentKillCamDirectors.Length; i++)
@@ -908,6 +1374,8 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         activeKillCamDirector = null;
         RestoreTemporaryKillCamBindings();
         RestoreGameplayAvatars();
+        SetShopkeeperExecutionProps(false);
+        SetGameplayHudHidden(false);
 
         if (!resetAnimators || opponentAnimators == null)
             return;
@@ -937,6 +1405,8 @@ public class AnimationSystem : SystemBase<BB_Dummy>
 
     void OnDestroy()
     {
+        isDestroying = true;
+
         if (animationState != null)
         {
             animationState.currentOpponent.RemoveListener(OnOpponentChanged);
@@ -950,6 +1420,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
             gameEvents.rollDiceRequest.RemoveListener(OnRollDiceRequested);
 
         StopDelayedKillSound();
+        StopDelayedDefeatSound();
         ResetCinematicPlayback(false);
         RestoreAllCinematicProps();
     }

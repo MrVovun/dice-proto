@@ -4,15 +4,22 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
 {
     BB_GameState gameState;
     BB_GameRules gameRules;
+    BB_GameEvents gameEvents;
+
+    [SerializeField] float opponentDefeatFallbackDelay = 8f;
+    bool waitingForOpponentDefeat;
 
     protected override void Awake()
     {
         base.Awake();
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         gameRules = GetBlackboard(DiceBlackboards.GameRules) as BB_GameRules;
+        gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
 
         gameState.runState.AddListener(OnRunStateChanged);
         gameState.matchState.AddListener(OnMatchStateChanged);
+        if (gameEvents != null)
+            gameEvents.opponentDefeatComplete.AddListener(OnOpponentDefeatComplete);
     }
 
     private void OnRunStateChanged(RunState state)
@@ -50,18 +57,12 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
                 {
                     if(gameState.lastMatchResult.Value == Result.Win)
                     {
-                        int nextMatchNumber = gameState.currentMatch.Value + 1;
-                        if (nextMatchNumber > GetMatchesPerAnte())
-                        {
-                            gameState.lastAnteResult.Value = Result.Win;
-                            gameState.anteState.Value = AnteState.AnteEnded;
-                        }
-                        else
-                        {
-                            // continue to next match
-                            gameState.currentMatch.Value = nextMatchNumber;
-                            gameState.anteState.Value = AnteState.StartingNewMatch;
-                        }
+                        // AnimationSystem owns the execution beat. Do not select
+                        // the next opponent until the current body has finished
+                        // its death animation and disappeared.
+                        waitingForOpponentDefeat = true;
+                        CancelInvoke(nameof(CompleteWinningMatch));
+                        Invoke(nameof(CompleteWinningMatch), Mathf.Max(0.1f, opponentDefeatFallbackDelay));
                     }
                     else
                     {
@@ -73,6 +74,54 @@ public class AnteStateSystem : SystemBase<BB_Dummy>
             default:
                 break;
         }
+    }
+
+    void OnOpponentDefeatComplete()
+    {
+        if (!waitingForOpponentDefeat)
+            return;
+
+        CompleteWinningMatch();
+    }
+
+    void CompleteWinningMatch()
+    {
+        CancelInvoke(nameof(CompleteWinningMatch));
+        if (!waitingForOpponentDefeat || gameState == null)
+            return;
+
+        waitingForOpponentDefeat = false;
+        if (gameState.matchState.Value != MatchState.MatchEnded ||
+            gameState.lastMatchResult.Value != Result.Win)
+            return;
+
+        using (gameState.Scope(this))
+        {
+            int nextMatchNumber = gameState.currentMatch.Value + 1;
+            if (nextMatchNumber > GetMatchesPerAnte())
+            {
+                gameState.lastAnteResult.Value = Result.Win;
+                gameState.anteState.Value = AnteState.AnteEnded;
+            }
+            else
+            {
+                gameState.currentMatch.Value = nextMatchNumber;
+                gameState.anteState.Value = AnteState.StartingNewMatch;
+            }
+        }
+    }
+
+    void OnDestroy()
+    {
+        CancelInvoke(nameof(CompleteWinningMatch));
+        if (gameState != null)
+        {
+            gameState.runState.RemoveListener(OnRunStateChanged);
+            gameState.matchState.RemoveListener(OnMatchStateChanged);
+        }
+
+        if (gameEvents != null)
+            gameEvents.opponentDefeatComplete.RemoveListener(OnOpponentDefeatComplete);
     }
 
     int GetMatchesPerAnte()

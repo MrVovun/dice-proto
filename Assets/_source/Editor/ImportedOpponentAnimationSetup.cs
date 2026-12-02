@@ -11,13 +11,18 @@ using UnityEngine;
 public static class ImportedOpponentAnimationSetup
 {
     const string OutputRoot = "Assets/Resources/OpponentAnimation";
+    const string SharedAvatarPath = "Assets/_Assets/Enemies/employee/source/untitled/rigged.fbx";
+    const string ShopkeeperIdlePath = "Assets/_Assets/Animation/JesterShopIdle.fbx";
+    const string ShopkeeperShootPath = "Assets/_Assets/Animation/EmployeeDeathJester.fbx";
+    const string OpponentDeathPath = "Assets/_Assets/Animation/EmployeeDeathEmployee.fbx";
 
     static readonly ControllerDefinition[] Definitions =
     {
         new ControllerDefinition(
             "Whisperer",
             "Assets/_Assets/Animation/SittingWhisperer.fbx",
-            "Assets/_Assets/Animation/Throwing Dice.fbx"),
+            "Assets/_Assets/Animation/Throwing Dice.fbx",
+            OpponentDeathPath),
         new ControllerDefinition(
             "Jester",
             "Assets/_Assets/Animation/SittingJester.fbx",
@@ -25,7 +30,8 @@ public static class ImportedOpponentAnimationSetup
         new ControllerDefinition(
             "Employee",
             "Assets/_Assets/Animation/SittingEmployee.fbx",
-            "Assets/_Assets/Animation/Throwing Dice (2).fbx")
+            "Assets/_Assets/Animation/Throwing Dice (2).fbx",
+            OpponentDeathPath)
     };
 
     static ImportedOpponentAnimationSetup()
@@ -36,9 +42,11 @@ public static class ImportedOpponentAnimationSetup
     [MenuItem("Tools/Psycho Dice/Rebuild Imported Opponent Animations")]
     public static void RebuildControllers()
     {
+        ConfigureExecutionClips();
         EnsureOutputFolders();
         for (int i = 0; i < Definitions.Length; i++)
             BuildController(Definitions[i], true);
+        BuildShopkeeperController(true);
 
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
@@ -54,6 +62,7 @@ public static class ImportedOpponentAnimationSetup
         bool createdAny = false;
         for (int i = 0; i < Definitions.Length; i++)
             createdAny |= BuildController(Definitions[i], false);
+        createdAny |= BuildShopkeeperController(false);
 
         if (!createdAny)
             return;
@@ -72,11 +81,14 @@ public static class ImportedOpponentAnimationSetup
 
         var idle = LoadClip(definition.idlePath);
         var throwClip = LoadClip(definition.throwPath);
-        if (idle == null || throwClip == null)
+        var loseClip = string.IsNullOrEmpty(definition.losePath)
+            ? null
+            : LoadClip(definition.losePath);
+        if (idle == null || throwClip == null || (!string.IsNullOrEmpty(definition.losePath) && loseClip == null))
         {
             Debug.LogError(
                 $"Cannot build {definition.name} animation controller. " +
-                $"Idle='{definition.idlePath}', Throw='{definition.throwPath}'.");
+                $"Idle='{definition.idlePath}', Throw='{definition.throwPath}', Lose='{definition.losePath}'.");
             return false;
         }
 
@@ -102,8 +114,109 @@ public static class ImportedOpponentAnimationSetup
         returnToIdle.duration = 0.12f;
         returnToIdle.canTransitionToSelf = false;
 
+        if (loseClip != null)
+        {
+            // AnimationSystem plays this state directly when the player wins.
+            // It deliberately has no return transition: the defeated body holds
+            // its final pose until the execution sequence hides it.
+            var loseState = stateMachine.AddState("EnemyLose");
+            loseState.motion = loseClip;
+            loseState.writeDefaultValues = true;
+        }
+
         EditorUtility.SetDirty(controller);
         return true;
+    }
+
+    static bool BuildShopkeeperController(bool rebuild)
+    {
+        const string controllerName = "ShopkeeperJester";
+        string controllerPath = $"{OutputRoot}/{controllerName}.controller";
+        var existing = AssetDatabase.LoadAssetAtPath<AnimatorController>(controllerPath);
+        if (existing != null && !rebuild)
+            return false;
+
+        var idle = LoadClip(ShopkeeperIdlePath);
+        var shoot = LoadClip(ShopkeeperShootPath);
+        if (idle == null || shoot == null)
+        {
+            Debug.LogError(
+                $"Cannot build {controllerName} animation controller. " +
+                $"Idle='{ShopkeeperIdlePath}', Shoot='{ShopkeeperShootPath}'.");
+            return false;
+        }
+
+        if (existing != null)
+            AssetDatabase.DeleteAsset(controllerPath);
+
+        var controller = AnimatorController.CreateAnimatorControllerAtPath(controllerPath);
+        var stateMachine = controller.layers[0].stateMachine;
+
+        var idleState = stateMachine.AddState("Idle");
+        idleState.motion = idle;
+        idleState.writeDefaultValues = true;
+        stateMachine.defaultState = idleState;
+
+        var shootState = stateMachine.AddState("Shoot");
+        shootState.motion = shoot;
+        shootState.writeDefaultValues = true;
+
+        var returnToIdle = shootState.AddTransition(idleState);
+        returnToIdle.hasExitTime = true;
+        returnToIdle.exitTime = 0.98f;
+        returnToIdle.hasFixedDuration = true;
+        returnToIdle.duration = 0.08f;
+        returnToIdle.canTransitionToSelf = false;
+
+        EditorUtility.SetDirty(controller);
+        return true;
+    }
+
+    static void ConfigureExecutionClips()
+    {
+        var sharedAvatar = AssetDatabase.LoadAllAssetsAtPath(SharedAvatarPath)
+            .OfType<Avatar>()
+            .FirstOrDefault();
+        if (sharedAvatar == null)
+        {
+            Debug.LogError($"Cannot configure execution clips: no Avatar found at '{SharedAvatarPath}'.");
+            return;
+        }
+
+        ConfigureHumanoidClip(ShopkeeperIdlePath, sharedAvatar, true);
+        ConfigureHumanoidClip(ShopkeeperShootPath, sharedAvatar, false);
+        ConfigureHumanoidClip(OpponentDeathPath, sharedAvatar, false);
+    }
+
+    static void ConfigureHumanoidClip(string assetPath, Avatar sharedAvatar, bool loop)
+    {
+        var importer = AssetImporter.GetAtPath(assetPath) as ModelImporter;
+        if (importer == null)
+        {
+            Debug.LogError($"Cannot configure animation FBX '{assetPath}'.");
+            return;
+        }
+
+        importer.importAnimation = true;
+        importer.animationType = ModelImporterAnimationType.Human;
+        importer.avatarSetup = ModelImporterAvatarSetup.CopyFromOther;
+        importer.sourceAvatar = sharedAvatar;
+
+        var clips = importer.clipAnimations;
+        if (clips == null || clips.Length == 0)
+            clips = importer.defaultClipAnimations;
+
+        for (int i = 0; i < clips.Length; i++)
+        {
+            clips[i].loopTime = loop;
+            clips[i].loopPose = loop;
+            clips[i].lockRootRotation = true;
+            clips[i].lockRootHeightY = true;
+            clips[i].lockRootPositionXZ = true;
+        }
+
+        importer.clipAnimations = clips;
+        importer.SaveAndReimport();
     }
 
     static AnimationClip LoadClip(string assetPath)
@@ -131,12 +244,14 @@ public static class ImportedOpponentAnimationSetup
         public readonly string name;
         public readonly string idlePath;
         public readonly string throwPath;
+        public readonly string losePath;
 
-        public ControllerDefinition(string name, string idlePath, string throwPath)
+        public ControllerDefinition(string name, string idlePath, string throwPath, string losePath = null)
         {
             this.name = name;
             this.idlePath = idlePath;
             this.throwPath = throwPath;
+            this.losePath = losePath;
         }
     }
 }

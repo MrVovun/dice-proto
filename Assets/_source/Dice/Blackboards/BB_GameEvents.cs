@@ -43,5 +43,7 @@ public class BB_GameEvents : Blackboard
     public BlackboardEvent<int> roundStart = new BlackboardEvent<int>();
     public BlackboardEvent shopOpenRequest = new BlackboardEvent();
     public BlackboardEvent shopCloseRequest = new BlackboardEvent();
+    /// <summary>Raised after a defeated opponent's execution animation has finished.</summary>
+    public BlackboardEvent opponentDefeatComplete = new BlackboardEvent();
     public BlackboardEvent playerDefeat = new BlackboardEvent();
 }
