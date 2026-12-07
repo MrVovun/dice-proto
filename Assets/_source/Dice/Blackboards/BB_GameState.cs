@@ -18,6 +18,12 @@ public class BB_GameState : BlackboardSource.Blackboard
     public BlackboardValue<int> currentRound = new BlackboardValue<int>();
     public BlackboardValue<int> playerRoundWins = new BlackboardValue<int>();
     public BlackboardValue<int> opponentRoundWins = new BlackboardValue<int>();
+    public BlackboardValue<int> previousDeclarationCount = new BlackboardValue<int>();
+
+    public BlackboardValue<bool> tableRuleSelectionRequired = new BlackboardValue<bool>();
+    public BlackboardValue<List<TableRuleId>> offeredTableRules = new BlackboardValue<List<TableRuleId>>();
+    public BlackboardValue<List<TableRuleId>> ownedTableRules = new BlackboardValue<List<TableRuleId>>();
+    public BlackboardValue<OpponentId> nextOpponentOverride = new BlackboardValue<OpponentId>();
 
     public BlackboardValue<int> startingCurrency = new BlackboardValue<int>();
     public BlackboardValue<int> currentCurrency = new BlackboardValue<int>();

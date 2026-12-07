@@ -9,5 +9,7 @@ public class BB_GameAssets : Blackboard
 {
     public GameObject dice_6;
     public GameObject dice_4;
+    public GameObject dice_8;
+    public GameObject dice_10;
     public GameObject dice_20;
 }

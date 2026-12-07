@@ -13,6 +13,7 @@ public class UIDiceSelectionStatus : MonoBehaviour
     [SerializeField] BB_GameState gameState;
     [SerializeField] BB_GameEvents gameEvents;
     [SerializeField] BB_ShopState shopState;
+    [SerializeField] BB_GameRules gameRules;
     [SerializeField] TMP_Text currentDieText;
     [SerializeField] TMP_Text selectedCountText;
     [SerializeField] TMP_Text phaseText;
@@ -23,10 +24,11 @@ public class UIDiceSelectionStatus : MonoBehaviour
     [SerializeField] TMP_Text debugHotkeysText;
     bool gameEventsSubscribed;
     bool shopStateSubscribed;
+    List<BB_ShopState.ShopItemSlot> currentInventory;
 
     const string DebugHotkeys =
         "DEV KEYS  F6 Win round  |  F7 Lose round  |  F8 Win match  |  F10 +25 cigarettes\n" +
-        "F9 Emergency Ignore  |  F11 Quick Count  |  F12 Heavy Count";
+        "F9 Emergency Ignore  |  F11 Quick Count  |  F12 Heavy Count  |  1/2/3 Choose table rule";
 
     void Awake()
     {
@@ -35,6 +37,11 @@ public class UIDiceSelectionStatus : MonoBehaviour
             gameEvents = gameEvents.runtimeCopy as BB_GameEvents;
         if (shopState)
             shopState = shopState.runtimeCopy as BB_ShopState;
+        if (gameRules)
+            gameRules = gameRules.runtimeCopy as BB_GameRules;
+
+        if (!gameRules && BlackboardManager.Instance != null)
+            gameRules = BlackboardManager.Instance.GetBlackboard(DiceBlackboards.GameRules) as BB_GameRules;
 
         EnsureStatusTexts();
 
@@ -44,6 +51,10 @@ public class UIDiceSelectionStatus : MonoBehaviour
             gameState.playerRoundWins.AddListenerAndUpdate(_ => UpdateScoreText());
             gameState.opponentRoundWins.AddListenerAndUpdate(_ => UpdateScoreText());
             gameState.currentCurrency.AddListenerAndUpdate(_ => UpdateCurrencyText());
+            gameState.ownedTableRules.AddListenerAndUpdate(_ =>
+            {
+                UpdateOwnedItemsText();
+            });
         }
 
         TryBindGameEvents();
@@ -68,7 +79,12 @@ public class UIDiceSelectionStatus : MonoBehaviour
         if (currentDieText)
             currentDieText.text = die ? WithoutCloneSuffix(die.name) : "No Die";
         if (selectedCountText)
-            selectedCountText.text = $"Selected: {selection.SelectedCount}";
+        {
+            selection.GetAllowedDeclarationRange(out int minimum, out int maximum);
+            selectedCountText.text = minimum == 1 && maximum >= 1
+                ? $"Selected: {selection.SelectedCount}  |  Allowed: {minimum}-{maximum}"
+                : $"Selected: {selection.SelectedCount}";
+        }
     }
 
     void OnMatchStateChanged(MatchState state)
@@ -95,7 +111,11 @@ public class UIDiceSelectionStatus : MonoBehaviour
                     ? "Match winner: Player"
                     : "Match winner: Opponent";
                 break;
+            case MatchState.TableRuleSelection:
+                phaseText.text = "Choose one table rule";
+                break;
         }
+
     }
 
     void OnRoundStart(int round)
@@ -234,17 +254,23 @@ public class UIDiceSelectionStatus : MonoBehaviour
 
     void OnInventoryChanged(List<BB_ShopState.ShopItemSlot> inventory)
     {
+        currentInventory = inventory;
+        UpdateOwnedItemsText();
+    }
+
+    void UpdateOwnedItemsText()
+    {
         if (!ownedItemsText)
             return;
 
         var itemOrder = new List<string>();
         var itemCounts = new Dictionary<string, int>();
 
-        if (inventory != null)
+        if (currentInventory != null)
         {
-            for (int i = 0; i < inventory.Count; i++)
+            for (int i = 0; i < currentInventory.Count; i++)
             {
-                var slot = inventory[i];
+                var slot = currentInventory[i];
                 if (slot == null)
                     continue;
 
@@ -274,7 +300,29 @@ public class UIDiceSelectionStatus : MonoBehaviour
             }
         }
 
+        List<TableRuleId> ownedRules = gameState != null ? gameState.ownedTableRules.Value : null;
+        text.Append("\n\nTable rules");
+        if (ownedRules == null || ownedRules.Count == 0)
+        {
+            text.Append("\nNone");
+        }
+        else
+        {
+            for (int i = 0; i < ownedRules.Count; i++)
+            {
+                TableRuleDefinition definition = GetTableRuleDefinition(ownedRules[i]);
+                text.Append("\n- ").Append(definition != null ? definition.DisplayName : ownedRules[i].ToString());
+            }
+        }
+
         ownedItemsText.text = text.ToString();
+    }
+
+    TableRuleDefinition GetTableRuleDefinition(TableRuleId id)
+    {
+        return TableRuleRules.GetDefinition(
+            gameRules != null ? gameRules.tableRules.Value : null,
+            id);
     }
 
     static string GetItemDisplayName(BB_ShopState.ShopItemSlot slot)

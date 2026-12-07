@@ -43,3 +43,154 @@ MonoBehaviour:
       opponentMaxDiceCount: 0
       currencyRewardModifier: 0
       shopRefreshCostModifier: 0
+  opponentDefeatDiceProgressionEnabled:
+    _serializedMode: 0
+    value: 1
+  opponentDefeatDiceCount:
+    _serializedMode: 0
+    value: 1
+  opponentDefeatDieSides:
+    _serializedMode: 0
+    value: 6
+  tableRuleOfferCount:
+    _serializedMode: 0
+    value: 3
+  tableRules:
+    _serializedMode: 0
+    value:
+    - id: 1
+      enabled: 1
+      displayName: 1d4
+      description: Adds one permanent d4 to both dice pools.
+      effect: 1
+      value: 1
+      dieSides: 4
+      opponent: 0
+    - id: 2
+      enabled: 1
+      displayName: 2d4
+      description: Adds two permanent d4s to both dice pools.
+      effect: 1
+      value: 2
+      dieSides: 4
+      opponent: 0
+    - id: 3
+      enabled: 1
+      displayName: 3d4
+      description: Adds three permanent d4s to both dice pools.
+      effect: 1
+      value: 3
+      dieSides: 4
+      opponent: 0
+    - id: 4
+      enabled: 1
+      displayName: 1d8
+      description: Adds one permanent d8 to both dice pools.
+      effect: 1
+      value: 1
+      dieSides: 8
+      opponent: 0
+    - id: 5
+      enabled: 1
+      displayName: 2d8
+      description: Adds two permanent d8s to both dice pools.
+      effect: 1
+      value: 2
+      dieSides: 8
+      opponent: 0
+    - id: 6
+      enabled: 1
+      displayName: 1d10
+      description: Adds one permanent d10 to both dice pools.
+      effect: 1
+      value: 1
+      dieSides: 10
+      opponent: 0
+    - id: 7
+      enabled: 1
+      displayName: 1d20
+      description: Adds one permanent d20 to both dice pools.
+      effect: 1
+      value: 1
+      dieSides: 20
+      opponent: 0
+    - id: 8
+      enabled: 1
+      displayName: -1d6
+      description: Removes one d6 from both dice pools. The pool can never drop below one die.
+      effect: 2
+      value: 1
+      dieSides: 6
+      opponent: 0
+    - id: 9
+      enabled: 1
+      displayName: Raise
+      description: Neither player may declare fewer dice than in the previous round of this match.
+      effect: 3
+      value: 1
+      dieSides: 6
+      opponent: 0
+    - id: 10
+      enabled: 1
+      displayName: Pass
+      description: Neither player may declare more dice than in the previous round of this match.
+      effect: 4
+      value: 1
+      dieSides: 6
+      opponent: 0
+    - id: 11
+      enabled: 1
+      displayName: Long Run
+      description: Matches use a maximum of five rounds (first to three wins).
+      effect: 5
+      value: 5
+      dieSides: 6
+      opponent: 0
+    - id: 12
+      enabled: 1
+      displayName: Quickie
+      description: Matches are decided in one round.
+      effect: 5
+      value: 1
+      dieSides: 6
+      opponent: 0
+    - id: 13
+      enabled: 1
+      displayName: Foreplay Skip
+      description: Skip the remaining ladder and face the Jester next.
+      effect: 6
+      value: 1
+      dieSides: 6
+      opponent: 2
+    - id: 14
+      enabled: 1
+      displayName: On the House
+      description: Every non-busting die is worth one additional point for both players.
+      effect: 7
+      value: 1
+      dieSides: 6
+      opponent: 0
+    - id: 15
+      enabled: 1
+      displayName: The House Always Wins
+      description: Every non-busting die is worth one fewer point for both players, to a minimum of zero.
+      effect: 7
+      value: -1
+      dieSides: 6
+      opponent: 0
+    - id: 16
+      enabled: 1
+      displayName: Double Trouble
+      description: All non-busting die values are multiplied by two for both players.
+      effect: 8
+      value: 2
+      dieSides: 6
+      opponent: 0
+    - id: 17
+      enabled: 1
+      displayName: Triple Threat
+      description: All non-busting die values are multiplied by three for both players.
+      effect: 8
+      value: 3
+      dieSides: 6
+      opponent: 0

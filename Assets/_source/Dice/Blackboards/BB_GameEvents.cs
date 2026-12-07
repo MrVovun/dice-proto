@@ -25,6 +25,8 @@ public class BB_GameEvents : Blackboard
         public bool opponentBust;
         public int playerDiceCount;
         public int opponentDiceCount;
+        public int playerUpgradeScoreBonus;
+        public int playerUpgradeCurrencyBonus;
         public List<int> playerValues = new List<int>();
         public List<int> opponentValues = new List<int>();
     }
@@ -45,5 +47,14 @@ public class BB_GameEvents : Blackboard
     public BlackboardEvent shopCloseRequest = new BlackboardEvent();
     /// <summary>Raised after a defeated opponent's execution animation has finished.</summary>
     public BlackboardEvent opponentDefeatComplete = new BlackboardEvent();
+    /// <summary>Raised exactly once when a won match commits its persistent opponent-defeat progression.</summary>
+    public BlackboardEvent opponentDefeatProgression = new BlackboardEvent();
     public BlackboardEvent playerDefeat = new BlackboardEvent();
+
+    /// <summary>UI/input asks to acquire one of the currently offered table rules.</summary>
+    public BlackboardEvent<TableRuleId> tableRuleSelectionRequest = new BlackboardEvent<TableRuleId>();
+    /// <summary>Raised after a valid table rule is acquired.</summary>
+    public BlackboardEvent<TableRuleId> tableRuleSelected = new BlackboardEvent<TableRuleId>();
+    /// <summary>Raised with a player-facing reason when a table-rule choice is invalid.</summary>
+    public BlackboardEvent<string> tableRuleSelectionRejected = new BlackboardEvent<string>();
 }

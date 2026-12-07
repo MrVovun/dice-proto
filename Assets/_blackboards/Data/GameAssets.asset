@@ -17,4 +17,6 @@ MonoBehaviour:
   _serializedMode: 1
   dice_6: {fileID: 7480525804154556286, guid: 0c34ecc5a0ef2cf429c3a8e4b4d99111, type: 3}
   dice_4: {fileID: 7775085678995213916, guid: 660d2b7cd8891c648a4d3e39fc8ce2ce, type: 3}
+  dice_8: {fileID: 0}
+  dice_10: {fileID: 0}
   dice_20: {fileID: 4496108222292689800, guid: 343801b8ba4ddc14db629c5e9244e89a, type: 3}

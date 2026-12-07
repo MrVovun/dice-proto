@@ -14,6 +14,7 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
     BB_GameState gameState;
     BB_GameEvents gameEvents;
     BB_ShopState shopState;
+    BB_GameRules gameRules;
     readonly RoundModifierState modifierState = new RoundModifierState();
 
     protected override void Awake()
@@ -22,6 +23,7 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
         shopState = GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
+        gameRules = GetBlackboard(DiceBlackboards.GameRules) as BB_GameRules;
 
         if (gameEvents != null)
         {
@@ -84,7 +86,7 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
             return;
 
         using (gameState.Scope(this))
-            gameState.playerRoundWins.Value = RoundRules.WinsRequired - 1;
+            gameState.playerRoundWins.Value = GetWinsRequired() - 1;
 
         ResolveDebugRound(true);
     }
@@ -194,7 +196,10 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
             return;
 
         var passiveEffects = GetPassivePillEffects();
+        // The physical roll already contains die-upgrade results. Pills resolve next,
+        // including bust protection. Bust is then locked before table score rules.
         RoundModifierRules.ApplyPassivePills(result, passiveEffects, modifierState);
+        ApplyTableScoreRules(result);
 
         using (gameState.Scope(this))
         {
@@ -229,6 +234,8 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
                     gameState.currentCurrency.Value += roundReward;
                 if (pillCurrencyBonus > 0)
                     gameState.currentCurrency.Value += pillCurrencyBonus;
+                if (result.playerUpgradeCurrencyBonus > 0)
+                    gameState.currentCurrency.Value += result.playerUpgradeCurrencyBonus;
             }
 
             if (playerWinsRound)
@@ -236,15 +243,17 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
             else
                 gameState.opponentRoundWins.Value += 1;
 
+            int winsRequired = GetWinsRequired();
             bool matchEnded = RoundRules.IsMatchComplete(
                 gameState.playerRoundWins.Value,
-                gameState.opponentRoundWins.Value);
+                gameState.opponentRoundWins.Value,
+                winsRequired);
 
             gameState.matchState.Value = MatchState.RoundEnd;
 
             if (matchEnded)
             {
-                bool playerWonMatch = gameState.playerRoundWins.Value >= RoundRules.WinsRequired;
+                bool playerWonMatch = gameState.playerRoundWins.Value >= winsRequired;
                 if (playerWonMatch)
                 {
                     int matchBonus = GetMatchWinBonus();
@@ -311,5 +320,33 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
                 effects.Add(definition.Effect);
         }
         return effects;
+    }
+
+    int GetWinsRequired()
+    {
+        return TableRuleRules.GetWinsRequired(
+            RoundRules.WinsRequired,
+            gameRules != null ? gameRules.tableRules.Value : null,
+            gameState != null ? gameState.ownedTableRules.Value : null);
+    }
+
+    void ApplyTableScoreRules(BB_GameEvents.RoundResult result)
+    {
+        if (result == null)
+            return;
+
+        int playerTotal = result.playerTotal;
+        int opponentTotal = result.opponentTotal;
+        TableRuleRules.ApplyScoreRules(
+            ref playerTotal,
+            ref opponentTotal,
+            result.playerBust,
+            result.opponentBust,
+            result.playerDiceCount,
+            result.opponentDiceCount,
+            gameRules != null ? gameRules.tableRules.Value : null,
+            gameState != null ? gameState.ownedTableRules.Value : null);
+        result.playerTotal = playerTotal;
+        result.opponentTotal = opponentTotal;
     }
 }

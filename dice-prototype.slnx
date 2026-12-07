@@ -3,6 +3,7 @@
   <Project Path="Tools.Editor.csproj" />
   <Project Path="VolFx.csproj" />
   <Project Path="ScreenFx.csproj" />
+  <Project Path="Dice.RoundRules.Tests.csproj" />
   <Project Path="VolFx.Editor.csproj" />
   <Project Path="Assembly-CSharp.csproj" />
   <Project Path="VolFx.Transitions.csproj" />
@@ -25,7 +26,7 @@
   <Project Path="ScreenFx.Samples.csproj" />
   <Project Path="Dice.AnimationSystem.csproj" />
   <Project Path="Blackboard.csproj" />
-  <Project Path="Dice.RoundRules.Tests.csproj" />
   <Project Path="Dice.Camera.csproj" />
   <Project Path="Dice.DiceBenchSystem.csproj" />
+  <Project Path="Dice.csproj" />
 </Solution>

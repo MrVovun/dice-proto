@@ -53,7 +53,18 @@ public class OpponentSelectionSystem : SystemBase<BB_Dummy>
         OpponentId opp = OpponentId.None;
         BB_GameRules.MatchProfile profile = GetProfileForCurrentMatch();
 
-        opp = GetRunOpponentForCurrentMatch();
+        OpponentId overrideOpponent = gameState != null
+            ? gameState.nextOpponentOverride.Value
+            : OpponentId.None;
+        opp = overrideOpponent != OpponentId.None
+            ? overrideOpponent
+            : GetRunOpponentForCurrentMatch();
+
+        if (overrideOpponent != OpponentId.None && gameState != null)
+        {
+            using (gameState.Scope(this))
+                gameState.nextOpponentOverride.Value = OpponentId.None;
+        }
 
         if (profile != null)
             ApplyProfile(profile);

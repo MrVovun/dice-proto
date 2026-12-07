@@ -3,6 +3,7 @@ using BlackboardSource;
 
 public class Die : BaseDie
 {
+    public override int SideCount => (int)sides;
     public DieSides Sides => sides;
     [SerializeField] DieSides sides;
 

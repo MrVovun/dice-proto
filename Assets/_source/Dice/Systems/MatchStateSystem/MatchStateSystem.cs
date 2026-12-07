@@ -50,6 +50,7 @@ public class MatchStateSystem : SystemBase<BB_Dummy>
                     gameState.matchState.Value = MatchState.MatchStarted;
                     gameState.playerRoundWins.Value = 0;
                     gameState.opponentRoundWins.Value = 0;
+                    gameState.previousDeclarationCount.Value = 0;
                     gameState.currentRound.Value = 1;
                     gameState.matchState.Value = MatchState.RoundStart;
                     gameState.matchState.Value = MatchState.RoundDeclaration;

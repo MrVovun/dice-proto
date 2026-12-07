@@ -24,4 +24,18 @@ public class BB_GameRules : Blackboard
     public BlackboardValue<bool> allowRandomOpponentRepeats = new BlackboardValue<bool>();
     public BlackboardValue<List<OpponentId>> randomOpponentPool = new BlackboardValue<List<OpponentId>>();
     public BlackboardValue<List<MatchProfile>> matchProfiles = new BlackboardValue<List<MatchProfile>>();
+
+    [Header("Opponent Defeat Dice Progression")]
+    [Tooltip("When enabled, defeating an opponent permanently adds the configured dice to both the player's roster and the opponent's separate roster for this run.")]
+    public BlackboardValue<bool> opponentDefeatDiceProgressionEnabled = new BlackboardValue<bool>();
+    [Tooltip("Number of dice added after each defeated opponent. Zero adds nothing.")]
+    public BlackboardValue<int> opponentDefeatDiceCount = new BlackboardValue<int>();
+    [Tooltip("Type of die added after each defeated opponent.")]
+    public BlackboardValue<DieSides> opponentDefeatDieSides = new BlackboardValue<DieSides>();
+
+    [Header("Table Rules")]
+    [Tooltip("Number of unique cards shown after every won match.")]
+    public BlackboardValue<int> tableRuleOfferCount = new BlackboardValue<int>();
+    [Tooltip("Editable table-rule catalog. D8/D10 entries are withheld until their prefabs are assigned in GameAssets.")]
+    public BlackboardValue<List<TableRuleDefinition>> tableRules = new BlackboardValue<List<TableRuleDefinition>>();
 }

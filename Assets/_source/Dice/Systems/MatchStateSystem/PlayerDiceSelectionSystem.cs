@@ -17,6 +17,8 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
     BB_GameState gameState;
     BB_GameEvents gameEvents;
     BB_CameraState cameraState;
+    BB_GameRules gameRules;
+    BB_ShopState shopState;
 
     int cursorIndex;
     bool[] selected;
@@ -48,12 +50,24 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         }
     }
 
+    public bool IsChoosingDieUpgradeTarget => IsDieUpgradeSelectionActive();
+    public string CurrentDieUpgradeName
+    {
+        get
+        {
+            var upgrade = CurrentDie ? CurrentDie.GetComponent<DieUpgradeState>() : null;
+            return upgrade && upgrade.IsUpgraded ? upgrade.DisplayName : string.Empty;
+        }
+    }
+
     protected override void Awake()
     {
         base.Awake();
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
         cameraState = GetBlackboard(DiceBlackboards.CameraState) as BB_CameraState;
+        gameRules = GetBlackboard(DiceBlackboards.GameRules) as BB_GameRules;
+        shopState = GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
 
         int count = bench && bench.RuntimeDice != null ? bench.RuntimeDice.Count : 0;
         selected = new bool[count];
@@ -94,9 +108,13 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             EnsureHighlightsFromDice();
             UpdateHighlights();
             wasSelectionEnabled = true;
+            // Do not consume the Space/Enter press that opened die-upgrade targeting.
+            return;
         }
 
         int count = bench && bench.RuntimeDice != null ? bench.RuntimeDice.Count : 0;
+        cursorIndex = Mathf.Clamp(cursorIndex, 0, Mathf.Max(0, count - 1));
+        bool choosingUpgradeTarget = IsDieUpgradeSelectionActive();
         bool cursorMoved = false;
         if (Pressed(KeyCode.A, Key.A) || Pressed(KeyCode.LeftArrow, Key.LeftArrow))
         {
@@ -113,14 +131,23 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
 
         if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
         {
-            if (count > 0 && cursorIndex < selected.Length)
+            if (choosingUpgradeTarget)
+            {
+                RequestCurrentDieUpgradeTarget();
+            }
+            else if (count > 0 && cursorIndex < selected.Length)
             {
                 selected[cursorIndex] = !selected[cursorIndex];
                 UpdateHighlights();
             }
         }
 
-        if (Pressed(KeyCode.E, Key.E))
+        if (choosingUpgradeTarget && Pressed(KeyCode.Escape, Key.Escape))
+        {
+            using (shopState.Scope(this))
+                shopState.dieUpgradeCancelRequest.Invoke(this);
+        }
+        else if (!choosingUpgradeTarget && Pressed(KeyCode.E, Key.E))
         {
             CommitSelectionAndRoll();
         }
@@ -128,6 +155,9 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
 
     bool IsSelectionEnabled()
     {
+        if (IsDieUpgradeSelectionActive())
+            return true;
+
         if (gameState.matchState.Value != MatchState.RoundDeclaration)
             return false;
 
@@ -135,6 +165,21 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             return true;
 
         return cameraState.cameraState.Value == CameraState.LockedOnDiceRoll;
+    }
+
+    bool IsDieUpgradeSelectionActive()
+    {
+        return gameState != null && gameState.matchState.Value == MatchState.Shopping &&
+               shopState != null && shopState.pendingDieUpgradeShopIndex.Value >= 0;
+    }
+
+    void RequestCurrentDieUpgradeTarget()
+    {
+        if (!IsDieUpgradeSelectionActive() || CurrentDie == null)
+            return;
+
+        using (shopState.Scope(this))
+            shopState.dieUpgradeTargetRequest.Invoke(CurrentDie, this);
     }
 
     public void LaunchSelectedDiceFromUI()
@@ -154,8 +199,9 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             if (diceList[i] && i < selected.Length && selected[i])
                 playerDice.Add(diceList[i]);
         }
-        if (playerDice.Count == 0)
-            return; // nothing selected
+        GetAllowedDeclarationRange(out int minimum, out int maximum);
+        if (playerDice.Count < minimum || playerDice.Count > maximum)
+            return; // selection violates the current table-rule range
 
         // Stop showing selection visuals as soon as roll starts.
         SetHighlightsEnabled(false);
@@ -169,6 +215,7 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         {
             gameState.playerSelectedDice.Value = playerDice;
             gameState.opponentSelectedDice.Value = opponentDice;
+            gameState.previousDeclarationCount.Value = playerDice.Count;
             gameState.playerFinishedDeclaring.Invoke(this);
         }
 
@@ -191,7 +238,7 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         {
             if (!selectionHighlights[i])
                 continue;
-            bool isSelected = i < selected.Length && selected[i];
+            bool isSelected = !IsDieUpgradeSelectionActive() && i < selected.Length && selected[i];
             bool isCursor = i == cursorIndex;
             selectionHighlights[i].enabled = isSelected || isCursor;
         }
@@ -256,6 +303,11 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             if (!die)
                 continue;
             var outline = die.transform.Find(outlineChildName);
+            if (outline)
+            {
+                int overlayLayer = LayerMask.NameToLayer("dice-outline");
+                outline.gameObject.layer = overlayLayer >= 0 ? overlayLayer : die.gameObject.layer;
+            }
             selectionHighlights[i] = outline ? outline.GetComponent<Renderer>() : null;
         }
     }
@@ -281,13 +333,13 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
     List<BaseDie> BuildOpponentDiceSelection(List<BaseDie> playerDice)
     {
         List<BaseDie> result = new List<BaseDie>();
-        var allDice = bench != null ? bench.RuntimeDice : null;
+        var allDice = bench != null ? bench.OpponentRuntimeDice : null;
         int availableCount = allDice != null ? allDice.Count : 0;
         if (availableCount == 0)
             return result;
 
         int target = playerDice != null ? playerDice.Count : 0;
-        int minCount = 0;
+        int minCount = 1;
         int maxCount = availableCount;
 
         if (gameState != null)
@@ -297,70 +349,60 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
 
             target += gameState.opponentSkillDiceBonus.Value;
             target += gameState.opponentDiceCountOffset.Value;
-            minCount = Mathf.Max(0, gameState.opponentMinDiceCount.Value);
+            minCount = Mathf.Max(1, gameState.opponentMinDiceCount.Value);
 
             int configuredMax = gameState.opponentMaxDiceCount.Value;
             if (configuredMax > 0)
                 maxCount = Mathf.Min(maxCount, configuredMax);
         }
 
+        GetAllowedDeclarationRange(availableCount, out int ruleMinimum, out int ruleMaximum);
+        minCount = Mathf.Max(minCount, ruleMinimum);
+        maxCount = Mathf.Min(maxCount, ruleMaximum);
+        if (maxCount < minCount)
+            maxCount = minCount;
+
         target = Mathf.Clamp(target, minCount, maxCount);
         if (target <= 0)
             return result;
 
-        List<BaseDie> selectedPool = new List<BaseDie>();
-        if (playerDice != null)
+        var availableIndices = new List<int>(availableCount);
+        for (int i = 0; i < availableCount; i++)
         {
-            for (int i = 0; i < playerDice.Count; i++)
-            {
-                if (playerDice[i])
-                    selectedPool.Add(playerDice[i]);
-            }
+            if (allDice[i])
+                availableIndices.Add(i);
+        }
+        for (int i = availableIndices.Count - 1; i > 0; i--)
+        {
+            int swapIndex = Random.Range(0, i + 1);
+            (availableIndices[i], availableIndices[swapIndex]) =
+                (availableIndices[swapIndex], availableIndices[i]);
         }
 
-        if (selectedPool.Count > 0)
-        {
-            int useFromSelection = Mathf.Min(target, selectedPool.Count);
-            for (int i = 0; i < useFromSelection; i++)
-                result.Add(selectedPool[i]);
-        }
-
-        if (result.Count < target)
-        {
-            for (int i = 0; i < availableCount && result.Count < target; i++)
-            {
-                var die = allDice[i];
-                if (!die || result.Contains(die))
-                    continue;
-                result.Add(die);
-            }
-        }
-
-        if (result.Count < target && selectedPool.Count > 0)
-        {
-            while (result.Count < target)
-            {
-                var die = selectedPool[Random.Range(0, selectedPool.Count)];
-                if (die)
-                    result.Add(die);
-                else
-                    break;
-            }
-        }
-
-        if (result.Count < target)
-        {
-            while (result.Count < target)
-            {
-                var die = allDice[Random.Range(0, availableCount)];
-                if (die)
-                    result.Add(die);
-                else
-                    break;
-            }
-        }
+        int selectedCount = Mathf.Min(target, availableIndices.Count);
+        for (int i = 0; i < selectedCount; i++)
+            result.Add(allDice[availableIndices[i]]);
 
         return result;
+    }
+
+    public void GetAllowedDeclarationRange(out int minimum, out int maximum)
+    {
+        int available = bench != null && bench.RuntimeDice != null
+            ? bench.RuntimeDice.Count
+            : 0;
+        GetAllowedDeclarationRange(available, out minimum, out maximum);
+    }
+
+    void GetAllowedDeclarationRange(int available, out int minimum, out int maximum)
+    {
+        TableRuleRules.GetDeclarationRange(
+            gameState != null ? gameState.previousDeclarationCount.Value : 0,
+            available,
+            gameRules != null ? gameRules.tableRules.Value : null,
+            gameState != null ? gameState.ownedTableRules.Value : null,
+            out minimum,
+            out maximum);
     }
 
 }

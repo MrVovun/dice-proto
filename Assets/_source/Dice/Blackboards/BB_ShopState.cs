@@ -36,6 +36,15 @@ public class BB_ShopState : Blackboard
     /// <summary>Items already purchased / placed on the player side.</summary>
     public BlackboardValue<List<ShopItemSlot>> inventorySlots = new BlackboardValue<List<ShopItemSlot>>();
 
+    /// <summary>Shop slot waiting for the player to choose an eligible die. -1 means inactive.</summary>
+    public BlackboardValue<int> pendingDieUpgradeShopIndex = new BlackboardValue<int>();
+
+    /// <summary>
+    /// Current keyboard-navigation entry. Item slots start at zero, followed by
+    /// Refresh and Continue. -1 means shopping navigation is inactive.
+    /// </summary>
+    public BlackboardValue<int> navigationIndex = new BlackboardValue<int>();
+
     /// <summary>Request to reroll the shop inventory.</summary>
     public BlackboardEvent refreshRequest = new BlackboardEvent();
 
@@ -44,6 +53,12 @@ public class BB_ShopState : Blackboard
 
     /// <summary>Raised after a purchase has been committed.</summary>
     public BlackboardEvent<ShopItemSlot> itemPurchased = new BlackboardEvent<ShopItemSlot>();
+
+    /// <summary>Raised by dice selection after the player confirms a target.</summary>
+    public BlackboardEvent<BaseDie> dieUpgradeTargetRequest = new BlackboardEvent<BaseDie>();
+
+    /// <summary>Raised when the pending die upgrade should be canceled without charging.</summary>
+    public BlackboardEvent dieUpgradeCancelRequest = new BlackboardEvent();
 
     /// <summary>Raised with a player-facing reason when a purchase cannot be completed.</summary>
     public BlackboardEvent<string> purchaseRejected = new BlackboardEvent<string>();

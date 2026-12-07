@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00f607e2da2c40efab7237ff0645e534, type: 3}
+  m_Name: GlassDie
+  m_EditorClassIdentifier: Dice.Core::GameplayItemDefinition
+  itemId: glass_die
+  displayName: Glass Die
+  description: Adds a configurable flat bonus to the roll total.
+  category: 3
+  rarity: 0
+  effect: 0
+  basePrice: 4
+  visualPrefab: {fileID: 956913946654832200, guid: a3ecbde9c15e81e43b8f39812d0851f2, type: 3}
+  dieUpgradeType: 5
+  upgradeValue: 2
+  upgradeChance: 0.5
+  affectedSideCount: 0
+  upgradeMaterial: {fileID: 0}
+  upgradeTint: {r: 0, g: 1, b: 0.6631906, a: 1}
+  upgradeOpacity: 0.5

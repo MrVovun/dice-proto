@@ -132,7 +132,9 @@ public static class RoundModifierRules
         }
 
         result.playerBust = stillBust;
-        result.playerTotal = stillBust ? 0 : total;
+        result.playerTotal = stillBust
+            ? 0
+            : Math.Max(0, total + result.playerUpgradeScoreBonus);
     }
 
     static bool TryGetUniqueExtreme(List<int> values, bool highest, out int result)

@@ -1,0 +1,29 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00f607e2da2c40efab7237ff0645e534, type: 3}
+  m_Name: InvestmentDie
+  m_EditorClassIdentifier: Dice.Core::GameplayItemDefinition
+  itemId: investment_die
+  displayName: Investment Die
+  description: -1 score in rounds 1 and 2; doubles this die's value in round 3.
+  category: 3
+  rarity: 1
+  effect: 0
+  basePrice: 4
+  visualPrefab: {fileID: 7486476971209516289, guid: e8826b1712b139f4a8c8df8e5160a9fd, type: 3}
+  dieUpgradeType: 6
+  upgradeValue: 0
+  upgradeChance: 0.5
+  affectedSideCount: 0
+  upgradeMaterial: {fileID: 0}
+  upgradeTint: {r: 0.1154142, g: 0.509434, b: 0, a: 1}
+  upgradeOpacity: 0.5

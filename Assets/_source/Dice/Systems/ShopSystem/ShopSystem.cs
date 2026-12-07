@@ -2,6 +2,9 @@ using System.Collections.Generic;
 using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
+#if ENABLE_INPUT_SYSTEM
+using UnityEngine.InputSystem;
+#endif
 
 /// Handles shop presentation: rolling items, moving them to inventory, and showing refresh visibility.
 public class ShopSystem : SystemBase<BB_ShopState>
@@ -13,6 +16,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
     BB_ShopState shopState;
     BB_GameState gameState;
     BB_GameEvents gameEvents;
+    BB_CameraState cameraState;
 
     [Header("Anchors/Parents")]
     [SerializeField] Transform[] shopSlotAnchors;
@@ -26,13 +30,44 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
     [Header("UI")]
     [SerializeField] GameObject refreshButton;
+    [SerializeField] GameObject continueButton;
+    [Tooltip("Optional fallback for mouse users. Keyboard navigation remains active either way.")]
+    [SerializeField] bool allowMouseControls;
+    [Tooltip("Legacy purchase buttons are no longer required. Enable only if mouse purchasing is still desired.")]
+    [SerializeField] bool showLegacyPurchaseButtons;
     [SerializeField] GameObject[] purchaseButtons;
+    [Tooltip("Optional scene-authored text shown while a die upgrade is waiting for a target.")]
+    [SerializeField] TMP_Text dieUpgradeSelectionText;
+
+    [Header("Keyboard Navigation")]
+    [Tooltip("Scale multiplier for the active physical shop item.")]
+    [Min(1f), SerializeField] float selectedItemScale = 1.15f;
+    [Tooltip("World-space lift for the active physical shop item.")]
+    [Min(0f), SerializeField] float selectedItemLift = 0.05f;
+    [Tooltip("Material used by the enlarged selection mesh. The dice outline material is suitable.")]
+    [SerializeField] Material itemSelectionMaterial;
+    [Tooltip("Relative size of the outline mesh created around each shop item.")]
+    [Min(1.001f), SerializeField] float itemSelectionOutlineScale = 1.06f;
+    [Tooltip("Scale multiplier for the active Refresh or Continue control.")]
+    [Min(1f), SerializeField] float selectedActionScale = 1.08f;
+    [SerializeField] bool wrapKeyboardNavigation = true;
+    [Tooltip("Optional scene-authored hint, for example: A/D Browse - Space Select.")]
+    [SerializeField] TMP_Text shopNavigationHintText;
 
     List<GameObject> shopSpawned = new List<GameObject>();
+    List<Vector3> shopSpawnedBasePositions = new List<Vector3>();
+    List<Vector3> shopSpawnedBaseScales = new List<Vector3>();
+    List<Renderer> shopSelectionHighlights = new List<Renderer>();
     List<GameObject> inventorySpawned = new List<GameObject>();
 
     bool cachedCursorVisible;
     CursorLockMode cachedCursorLock;
+    CameraState cameraStateBeforeUpgradeSelection;
+    bool hasCameraStateBeforeUpgradeSelection;
+    string dieUpgradeSelectionFeedback;
+    Vector3 refreshButtonBaseScale = Vector3.one;
+    Vector3 continueButtonBaseScale = Vector3.one;
+    int lastItemNavigationIndex;
 
     protected override void Start()
     {
@@ -40,12 +75,21 @@ public class ShopSystem : SystemBase<BB_ShopState>
         shopState = blackboard ? blackboard : GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
+        cameraState = GetBlackboard(DiceBlackboards.CameraState) as BB_CameraState;
+        if (refreshButton)
+            refreshButtonBaseScale = refreshButton.transform.localScale;
+        if (continueButton)
+            continueButtonBaseScale = continueButton.transform.localScale;
 
         if (shopState != null)
         {
             shopState.refreshRequest.AddListener(OnRefreshRequested);
             shopState.moveRequest.AddListener(OnMoveRequested);
-            shopState.shopSlots.AddListener(_ => UpdateShopControls());
+            shopState.dieUpgradeTargetRequest.AddListener(OnDieUpgradeTargetRequested);
+            shopState.dieUpgradeCancelRequest.AddListener(OnDieUpgradeCancelRequested);
+            shopState.shopSlots.AddListener(OnShopSlotsChanged);
+            SetPendingUpgradeIndex(-1);
+            SetNavigationIndex(-1);
         }
 
         if (gameState != null)
@@ -66,6 +110,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
     void OnRunStarted()
     {
+        ClearPendingDieUpgrade(false);
         ClearShopVisuals();
         ClearInventoryVisuals();
 
@@ -81,8 +126,31 @@ public class ShopSystem : SystemBase<BB_ShopState>
         UpdateShopControls();
     }
 
+    protected override void Update()
+    {
+        base.Update();
+        if (!IsShopNavigationEnabled())
+            return;
+
+        if (Pressed(KeyCode.A, Key.A) || Pressed(KeyCode.LeftArrow, Key.LeftArrow))
+            MoveHorizontalNavigation(-1);
+        else if (Pressed(KeyCode.D, Key.D) || Pressed(KeyCode.RightArrow, Key.RightArrow))
+            MoveHorizontalNavigation(1);
+
+        if (Pressed(KeyCode.W, Key.W) || Pressed(KeyCode.UpArrow, Key.UpArrow))
+            MoveVerticalNavigation(-1);
+        else if (Pressed(KeyCode.S, Key.S) || Pressed(KeyCode.DownArrow, Key.DownArrow))
+            MoveVerticalNavigation(1);
+
+        if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
+            ActivateNavigationSelection();
+    }
+
     void OnMatchStateChanged(MatchState state)
     {
+        if (state != MatchState.Shopping && GetPendingUpgradeIndex() >= 0)
+            ClearPendingDieUpgrade(false);
+
         UpdateShopControls();
 
         if (state == MatchState.Shopping)
@@ -96,9 +164,12 @@ public class ShopSystem : SystemBase<BB_ShopState>
             // Keep this fallback for setups where GameEvents isn't wired.
             if (gameEvents == null)
                 RefreshShop(false);
+
+            EnsureNavigationSelectionValid(1);
         }
         else
         {
+            SetNavigationIndex(-1);
             Cursor.visible = cachedCursorVisible;
             Cursor.lockState = cachedCursorLock;
             ClearShopVisuals();
@@ -107,6 +178,12 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
     public void OnRefreshRequested()
     {
+        if (IsDieUpgradeSelectionActive())
+        {
+            RejectPurchase("Finish or cancel die selection first.");
+            return;
+        }
+
         RefreshShop(true);
     }
 
@@ -116,7 +193,10 @@ public class ShopSystem : SystemBase<BB_ShopState>
             return;
 
         if (spendCurrency && !TrySpendCurrency(GetRefreshCost()))
+        {
+            RejectPurchase("Not enough cigarettes.");
             return;
+        }
 
         ClearShopVisuals();
 
@@ -160,6 +240,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
             shopState.shopSlots.Value = slots;
         }
 
+        SetNavigationIndex(FindFirstNavigableEntry());
         UpdateShopControls();
     }
 
@@ -189,6 +270,12 @@ public class ShopSystem : SystemBase<BB_ShopState>
         var slot = slots[request.fromShopIndex];
         if (slot == null || !slot.definition || !slot.definition.VisualPrefab)
             return;
+
+        if (slot.definition.Category == GameplayItemCategory.DieUpgrade)
+        {
+            BeginDieUpgradeSelection(request.fromShopIndex, slot);
+            return;
+        }
 
         if (!CanAddToInventory(slot, inventory, out string rejectionReason))
         {
@@ -255,8 +342,265 @@ public class ShopSystem : SystemBase<BB_ShopState>
         if (gameState == null || gameState.matchState.Value != MatchState.Shopping)
             return;
 
+        if (IsDieUpgradeSelectionActive())
+            ClearPendingDieUpgrade(true);
+
         using (gameState.Scope(this))
             gameState.matchState.Value = MatchState.RoundDeclaration;
+    }
+
+    void OnShopSlotsChanged(List<BB_ShopState.ShopItemSlot> _)
+    {
+        EnsureNavigationSelectionValid(1);
+        UpdateShopControls();
+    }
+
+    bool IsShopNavigationEnabled()
+    {
+        return gameState != null && gameState.matchState.Value == MatchState.Shopping &&
+               !IsDieUpgradeSelectionActive();
+    }
+
+    void MoveHorizontalNavigation(int direction)
+    {
+        int itemCount = GetShopSlotCapacity();
+        int current = GetNavigationIndex();
+        bool itemRow = current >= 0 && current < itemCount;
+        if (!itemRow)
+            return;
+
+        int rowStart = 0;
+        int rowCount = itemCount;
+        if (rowCount <= 0)
+            return;
+
+        if (current < rowStart || current >= rowStart + rowCount)
+        {
+            SetNavigationIndex(FindFirstNavigableEntry());
+            return;
+        }
+
+        int candidate = current;
+        for (int step = 0; step < rowCount; step++)
+        {
+            candidate += direction;
+            if (wrapKeyboardNavigation)
+                candidate = rowStart + (candidate - rowStart + rowCount) % rowCount;
+            else if (candidate < rowStart || candidate >= rowStart + rowCount)
+                return;
+
+            if (IsNavigationEntryAvailable(candidate))
+            {
+                SetNavigationIndex(candidate);
+                return;
+            }
+        }
+    }
+
+    void MoveVerticalNavigation(int direction)
+    {
+        int itemCount = GetShopSlotCapacity();
+        int current = GetNavigationIndex();
+        if (itemCount <= 0 || current < 0)
+            return;
+
+        int refreshIndex = itemCount;
+        int continueIndex = itemCount + 1;
+
+        // Scene layout is vertical: Continue, Refresh, then the physical item row.
+        if (current < itemCount && direction < 0)
+        {
+            SetNavigationIndex(refreshIndex);
+        }
+        else if (current == refreshIndex)
+        {
+            if (direction < 0)
+                SetNavigationIndex(continueIndex);
+            else
+                RestoreLastItemSelection();
+        }
+        else if (current == continueIndex && direction > 0)
+        {
+            SetNavigationIndex(refreshIndex);
+        }
+    }
+
+    void RestoreLastItemSelection()
+    {
+        int target = IsNavigationEntryAvailable(lastItemNavigationIndex)
+            ? lastItemNavigationIndex
+            : FindFirstNavigableItem();
+        if (target >= 0)
+            SetNavigationIndex(target);
+    }
+
+    int FindFirstNavigableItem()
+    {
+        int itemCount = GetShopSlotCapacity();
+        for (int i = 0; i < itemCount; i++)
+        {
+            if (IsNavigationEntryAvailable(i))
+                return i;
+        }
+        return -1;
+    }
+
+    void ActivateNavigationSelection()
+    {
+        int index = GetNavigationIndex();
+        int itemCount = GetShopSlotCapacity();
+        if (index >= 0 && index < itemCount)
+        {
+            PurchaseSlot(index, index);
+            return;
+        }
+
+        if (index == itemCount)
+        {
+            OnRefreshRequested();
+            return;
+        }
+
+        if (index == itemCount + 1)
+            CloseShopAndContinue();
+    }
+
+    int GetShopSlotCapacity()
+    {
+        int count = shopSlotAnchors != null ? shopSlotAnchors.Length : 0;
+        if (purchaseButtons != null)
+            count = Mathf.Max(count, purchaseButtons.Length);
+        if (shopState != null && shopState.shopSlots.Value != null)
+            count = Mathf.Max(count, shopState.shopSlots.Value.Count);
+        return count;
+    }
+
+    int GetNavigationEntryCount() => GetShopSlotCapacity() + 2;
+
+    bool IsNavigationEntryAvailable(int index)
+    {
+        int itemCount = GetShopSlotCapacity();
+        if (index < 0 || index >= itemCount + 2)
+            return false;
+        if (index >= itemCount)
+            return true;
+
+        var slots = shopState != null ? shopState.shopSlots.Value : null;
+        return slots != null && index < slots.Count && slots[index] != null && slots[index].definition;
+    }
+
+    int FindFirstNavigableEntry()
+    {
+        int count = GetNavigationEntryCount();
+        for (int i = 0; i < count; i++)
+        {
+            if (IsNavigationEntryAvailable(i))
+                return i;
+        }
+        return -1;
+    }
+
+    void EnsureNavigationSelectionValid(int direction)
+    {
+        if (gameState == null || gameState.matchState.Value != MatchState.Shopping)
+            return;
+
+        int current = GetNavigationIndex();
+        if (IsNavigationEntryAvailable(current))
+        {
+            UpdateNavigationVisuals();
+            return;
+        }
+
+        int count = GetNavigationEntryCount();
+        int candidate = Mathf.Clamp(current, 0, Mathf.Max(0, count - 1));
+        for (int step = 0; step < count; step++)
+        {
+            candidate = (candidate + direction + count) % count;
+            if (IsNavigationEntryAvailable(candidate))
+            {
+                SetNavigationIndex(candidate);
+                return;
+            }
+        }
+
+        SetNavigationIndex(-1);
+    }
+
+    int GetNavigationIndex()
+    {
+        return shopState != null ? shopState.navigationIndex.Value : -1;
+    }
+
+    void SetNavigationIndex(int index)
+    {
+        if (shopState == null)
+            return;
+
+        if (shopState.navigationIndex.Value != index)
+        {
+            using (shopState.Scope(this))
+                shopState.navigationIndex.Value = index;
+        }
+
+        int itemCount = GetShopSlotCapacity();
+        if (index >= 0 && index < itemCount)
+            lastItemNavigationIndex = index;
+        UpdateNavigationVisuals();
+    }
+
+    void UpdateNavigationVisuals()
+    {
+        int activeIndex = GetNavigationIndex();
+        bool shopping = gameState != null && gameState.matchState.Value == MatchState.Shopping;
+        for (int i = 0; i < shopSpawned.Count; i++)
+        {
+            GameObject item = shopSpawned[i];
+            if (!item)
+                continue;
+
+            bool selected = shopping && i == activeIndex;
+            if (i < shopSpawnedBasePositions.Count)
+                item.transform.position = shopSpawnedBasePositions[i] +
+                                          (selected ? Vector3.up * selectedItemLift : Vector3.zero);
+            if (i < shopSpawnedBaseScales.Count)
+                item.transform.localScale = shopSpawnedBaseScales[i] *
+                                            (selected ? selectedItemScale : 1f);
+            if (i < shopSelectionHighlights.Count && shopSelectionHighlights[i])
+                shopSelectionHighlights[i].enabled = selected;
+        }
+
+        int itemCount = GetShopSlotCapacity();
+        if (refreshButton)
+            refreshButton.transform.localScale = refreshButtonBaseScale *
+                                                 (shopping && activeIndex == itemCount ? selectedActionScale : 1f);
+        if (continueButton)
+            continueButton.transform.localScale = continueButtonBaseScale *
+                                                  (shopping && activeIndex == itemCount + 1 ? selectedActionScale : 1f);
+
+        if (shopNavigationHintText)
+        {
+            shopNavigationHintText.gameObject.SetActive(shopping);
+            shopNavigationHintText.text = "A/D: browse items    W/S: browse actions    Space/Enter: select";
+        }
+    }
+
+    static bool Pressed(KeyCode legacyKey, Key newKey)
+    {
+#if ENABLE_INPUT_SYSTEM
+        Keyboard keyboard = Keyboard.current;
+        if (keyboard != null)
+        {
+            var control = keyboard[newKey];
+            if (control != null && control.wasPressedThisFrame)
+                return true;
+        }
+#endif
+#if ENABLE_LEGACY_INPUT_MANAGER
+        if (Input.GetKeyDown(legacyKey))
+            return true;
+#endif
+        return false;
     }
 
     void SpawnShopVisual(int index, BB_ShopState.ShopItemSlot slot)
@@ -268,7 +612,14 @@ public class ShopSystem : SystemBase<BB_ShopState>
         var parent = shopItemsParent ? shopItemsParent : null;
         var go = GameObject.Instantiate(prefab, slot.position, Quaternion.identity, parent);
         EnsureListSize(shopSpawned, index + 1);
+        EnsureListSize(shopSpawnedBasePositions, index + 1);
+        EnsureListSize(shopSpawnedBaseScales, index + 1);
+        EnsureListSize(shopSelectionHighlights, index + 1);
         shopSpawned[index] = go;
+        shopSpawnedBasePositions[index] = go.transform.position;
+        shopSpawnedBaseScales[index] = go.transform.localScale;
+        shopSelectionHighlights[index] = CreateItemSelectionHighlight(go);
+        UpdateNavigationVisuals();
     }
 
     void SpawnInventoryVisual(int index, BB_ShopState.ShopItemSlot slot)
@@ -294,6 +645,9 @@ public class ShopSystem : SystemBase<BB_ShopState>
                 GameObject.Destroy(shopSpawned[i]);
         }
         shopSpawned.Clear();
+        shopSpawnedBasePositions.Clear();
+        shopSpawnedBaseScales.Clear();
+        shopSelectionHighlights.Clear();
     }
 
     void ClearInventoryVisuals()
@@ -314,12 +668,58 @@ public class ShopSystem : SystemBase<BB_ShopState>
         if (shopSpawned[index])
             GameObject.Destroy(shopSpawned[index]);
         shopSpawned[index] = null;
+        if (index < shopSelectionHighlights.Count)
+            shopSelectionHighlights[index] = null;
     }
 
     void EnsureListSize(List<GameObject> list, int size)
     {
         while (list.Count < size)
             list.Add(null);
+    }
+
+    static void EnsureListSize(List<Vector3> list, int size)
+    {
+        while (list.Count < size)
+            list.Add(Vector3.zero);
+    }
+
+    static void EnsureListSize(List<Renderer> list, int size)
+    {
+        while (list.Count < size)
+            list.Add(null);
+    }
+
+    Renderer CreateItemSelectionHighlight(GameObject item)
+    {
+        if (!item || !itemSelectionMaterial)
+            return null;
+
+        MeshFilter sourceFilter = item.GetComponent<MeshFilter>();
+        MeshRenderer sourceRenderer = item.GetComponent<MeshRenderer>();
+        if (!sourceFilter || !sourceFilter.sharedMesh || !sourceRenderer)
+            return null;
+
+        var highlightObject = new GameObject("SelectionOutline");
+        int overlayLayer = LayerMask.NameToLayer("dice-outline");
+        highlightObject.layer = overlayLayer >= 0 ? overlayLayer : item.layer;
+        Transform highlightTransform = highlightObject.transform;
+        highlightTransform.SetParent(item.transform, false);
+        highlightTransform.localPosition = Vector3.zero;
+        highlightTransform.localRotation = Quaternion.identity;
+        highlightTransform.localScale = Vector3.one * itemSelectionOutlineScale;
+
+        var filter = highlightObject.AddComponent<MeshFilter>();
+        filter.sharedMesh = sourceFilter.sharedMesh;
+
+        var renderer = highlightObject.AddComponent<MeshRenderer>();
+        renderer.sharedMaterial = itemSelectionMaterial;
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+        renderer.lightProbeUsage = UnityEngine.Rendering.LightProbeUsage.Off;
+        renderer.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
+        renderer.enabled = false;
+        return renderer;
     }
 
     bool CanAddToInventory(
@@ -350,11 +750,6 @@ public class ShopSystem : SystemBase<BB_ShopState>
         if (definition.Category == GameplayItemCategory.Consumable && categoryCount >= GetMaxConsumables())
         {
             rejectionReason = "Insufficient consumable space.";
-            return false;
-        }
-        if (definition.Category == GameplayItemCategory.DieUpgrade)
-        {
-            rejectionReason = "Choose a die before purchasing this upgrade.";
             return false;
         }
         if (definition.Category == GameplayItemCategory.TableRule)
@@ -443,9 +838,165 @@ public class ShopSystem : SystemBase<BB_ShopState>
         return true;
     }
 
+    void BeginDieUpgradeSelection(int shopIndex, BB_ShopState.ShopItemSlot slot)
+    {
+        if (slot == null || !slot.definition || slot.definition.DieUpgradeType == DieUpgradeType.None)
+        {
+            RejectPurchase("This die upgrade is not configured.");
+            return;
+        }
+
+        int price = Mathf.Max(0, slot.price);
+        if (gameState != null && gameState.currentCurrency.Value < price)
+        {
+            RejectPurchase("Not enough cigarettes.");
+            return;
+        }
+
+        if (IsDieUpgradeSelectionActive())
+        {
+            RejectPurchase("Finish or cancel the current die upgrade first.");
+            return;
+        }
+
+        if (cameraState != null)
+        {
+            cameraStateBeforeUpgradeSelection = cameraState.cameraState.Value;
+            hasCameraStateBeforeUpgradeSelection = true;
+            using (cameraState.Scope(this))
+                cameraState.cameraState.Value = CameraState.LockedOnDiceRoll;
+        }
+
+        SetPendingUpgradeIndex(shopIndex);
+        dieUpgradeSelectionFeedback = null;
+        if (dieUpgradeSelectionText)
+        {
+            dieUpgradeSelectionText.gameObject.SetActive(true);
+            dieUpgradeSelectionText.text =
+                $"Choose a die for {slot.definition.DisplayName}\nA/D: move  Enter/Space: apply  Esc: cancel";
+        }
+        UpdateShopControls();
+    }
+
+    void OnDieUpgradeTargetRequested(BaseDie target)
+    {
+        int index = GetPendingUpgradeIndex();
+        var slots = shopState != null ? shopState.shopSlots.Value : null;
+        if (index < 0 || slots == null || index >= slots.Count)
+            return;
+
+        var slot = slots[index];
+        var definition = slot != null ? slot.definition : null;
+        if (!target || !definition || definition.Category != GameplayItemCategory.DieUpgrade)
+        {
+            RejectUpgradeTarget("Choose a valid die.");
+            return;
+        }
+
+        var upgrade = target.GetComponent<DieUpgradeState>();
+        if (upgrade && upgrade.IsUpgraded)
+        {
+            RejectUpgradeTarget("That die is already upgraded.");
+            return;
+        }
+
+        int price = Mathf.Max(0, slot.price);
+        if (gameState != null && gameState.currentCurrency.Value < price)
+        {
+            RejectUpgradeTarget("Not enough cigarettes.");
+            return;
+        }
+
+        if (!upgrade)
+            upgrade = target.gameObject.AddComponent<DieUpgradeState>();
+        if (!upgrade.TryApply(definition, target.SideCount))
+        {
+            RejectUpgradeTarget("That upgrade cannot be applied to this die.");
+            return;
+        }
+
+        if (!TrySpendCurrency(price))
+        {
+            RejectPurchase("Not enough cigarettes.");
+            Destroy(upgrade);
+            return;
+        }
+
+        target.gameObject.name = $"{WithoutCloneSuffix(target.gameObject.name)} [{definition.DisplayName}]";
+        slots[index] = null;
+        DestroyShopVisual(index);
+        using (shopState.Scope(this))
+        {
+            shopState.shopSlots.Value = slots;
+            shopState.itemPurchased.Invoke(slot, this);
+        }
+
+        ClearPendingDieUpgrade(true);
+        UpdateShopControls();
+    }
+
+    void OnDieUpgradeCancelRequested()
+    {
+        ClearPendingDieUpgrade(true);
+        UpdateShopControls();
+    }
+
+    bool IsDieUpgradeSelectionActive() => GetPendingUpgradeIndex() >= 0;
+
+    int GetPendingUpgradeIndex()
+    {
+        return shopState != null ? shopState.pendingDieUpgradeShopIndex.Value : -1;
+    }
+
+    void SetPendingUpgradeIndex(int index)
+    {
+        if (shopState == null)
+            return;
+        using (shopState.Scope(this))
+            shopState.pendingDieUpgradeShopIndex.Value = index;
+    }
+
+    void ClearPendingDieUpgrade(bool restoreCamera)
+    {
+        if (shopState != null)
+            SetPendingUpgradeIndex(-1);
+
+        if (dieUpgradeSelectionText)
+            dieUpgradeSelectionText.gameObject.SetActive(false);
+
+        if (restoreCamera && hasCameraStateBeforeUpgradeSelection && cameraState != null &&
+            gameState != null && gameState.matchState.Value == MatchState.Shopping)
+        {
+            using (cameraState.Scope(this))
+                cameraState.cameraState.Value = cameraStateBeforeUpgradeSelection;
+        }
+
+        hasCameraStateBeforeUpgradeSelection = false;
+        dieUpgradeSelectionFeedback = null;
+    }
+
+    void RejectUpgradeTarget(string reason)
+    {
+        dieUpgradeSelectionFeedback = reason;
+        RejectPurchase(reason);
+        if (dieUpgradeSelectionText)
+            dieUpgradeSelectionText.text = $"{reason}\nA/D: move  Enter/Space: apply  Esc: cancel";
+        UpdateShopControls();
+    }
+
+    static string WithoutCloneSuffix(string objectName)
+    {
+        const string suffix = "(Clone)";
+        if (string.IsNullOrEmpty(objectName))
+            return "Die";
+        int suffixIndex = objectName.IndexOf(suffix, System.StringComparison.Ordinal);
+        return suffixIndex >= 0 ? objectName.Remove(suffixIndex, suffix.Length).Trim() : objectName;
+    }
+
     void UpdateShopControls()
     {
         bool shopping = gameState != null && gameState.matchState.Value == MatchState.Shopping;
+        bool choosingUpgradeTarget = IsDieUpgradeSelectionActive();
         int currency = gameState != null ? gameState.currentCurrency.Value : 0;
 
         if (refreshButton)
@@ -453,7 +1004,18 @@ public class ShopSystem : SystemBase<BB_ShopState>
             refreshButton.SetActive(shopping);
             var refreshUiButton = refreshButton.GetComponent<Button>();
             if (refreshUiButton)
-                refreshUiButton.interactable = shopping && currency >= GetRefreshCost();
+            {
+                refreshUiButton.enabled = allowMouseControls;
+                refreshUiButton.interactable = shopping && !choosingUpgradeTarget && currency >= GetRefreshCost();
+            }
+        }
+
+        if (continueButton)
+        {
+            continueButton.SetActive(shopping);
+            var continueUiButton = continueButton.GetComponent<Button>();
+            if (continueUiButton)
+                continueUiButton.enabled = allowMouseControls;
         }
 
         var slots = shopState != null ? shopState.shopSlots.Value : null;
@@ -467,7 +1029,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
             if (!go)
                 continue;
 
-            go.SetActive(shopping);
+            go.SetActive(shopping && showLegacyPurchaseButtons);
 
             bool hasSlot = slots != null && i >= 0 && i < slots.Count && slots[i] != null && slots[i].definition && slots[i].definition.VisualPrefab;
             int price = hasSlot ? Mathf.Max(0, slots[i].price) : 0;
@@ -478,15 +1040,43 @@ public class ShopSystem : SystemBase<BB_ShopState>
                 label.enableAutoSizing = true;
                 label.fontSizeMin = 10f;
                 label.fontSizeMax = 20f;
-                label.text = hasSlot ? $"{GetSlotDisplayName(slots[i])} [{price}]" : "Sold";
+                label.text = choosingUpgradeTarget && i == GetPendingUpgradeIndex()
+                    ? string.IsNullOrEmpty(dieUpgradeSelectionFeedback)
+                        ? "Choose die: A/D + Enter\nEsc: cancel"
+                        : $"{dieUpgradeSelectionFeedback}\nA/D: move  Esc: cancel"
+                    : hasSlot ? $"{GetSlotDisplayName(slots[i])} [{price}]" : "Sold";
             }
 
             var button = go.GetComponent<Button>();
             if (!button)
                 continue;
 
+            button.enabled = allowMouseControls;
             bool hasInventorySpace = !hasSlot || CanAddToInventory(slots[i], shopState.inventorySlots.Value, out _);
-            button.interactable = shopping && hasSlot && hasInventorySpace && currency >= price;
+            button.interactable = shopping && !choosingUpgradeTarget && hasSlot && hasInventorySpace && currency >= price;
+        }
+
+
+        UpdateNavigationVisuals();
+    }
+
+    void OnDestroy()
+    {
+        if (shopState != null)
+        {
+            shopState.refreshRequest.RemoveListener(OnRefreshRequested);
+            shopState.moveRequest.RemoveListener(OnMoveRequested);
+            shopState.dieUpgradeTargetRequest.RemoveListener(OnDieUpgradeTargetRequested);
+            shopState.dieUpgradeCancelRequest.RemoveListener(OnDieUpgradeCancelRequested);
+            shopState.shopSlots.RemoveListener(OnShopSlotsChanged);
+        }
+        if (gameState != null)
+            gameState.matchState.RemoveListener(OnMatchStateChanged);
+        if (gameEvents != null)
+        {
+            gameEvents.runStarted.RemoveListener(OnRunStarted);
+            gameEvents.shopOpenRequest.RemoveListener(OnShopOpenRequested);
+            gameEvents.shopCloseRequest.RemoveListener(OnShopCloseRequested);
         }
     }
 

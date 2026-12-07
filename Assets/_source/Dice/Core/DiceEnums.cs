@@ -31,6 +31,7 @@ public enum MatchState
     RoundEnd,
     Shopping,
     MatchEnded,
+    TableRuleSelection,
 }
 
 public enum Result
@@ -74,6 +75,8 @@ public enum DieSides
 {
     D4 = 4,
     D6 = 6,
+    D8 = 8,
+    D10 = 10,
     D20 = 20
 }
 

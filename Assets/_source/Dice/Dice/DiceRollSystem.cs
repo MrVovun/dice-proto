@@ -217,6 +217,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         {
             public int? valueOverride;
             public Quaternion valueOverrideOffsetRotation;
+            public bool forceVisualOverride;
             public int valueAtLastStep;
             public List<StepData> steps = new List<StepData>();
             public List<ImpactData> impacts = new List<ImpactData>();
@@ -314,7 +315,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             var step = data.steps[activeSimulation.currentFixedStep];
             die.transform.position = step.position;
 
-            if (data.valueOverride.HasValue && _activeUseDesiredOutcome)
+            if (data.valueOverride.HasValue && (_activeUseDesiredOutcome || data.forceVisualOverride))
                 die.transform.rotation = step.rotation * data.valueOverrideOffsetRotation;
             else
                 die.transform.rotation = step.rotation;
@@ -367,6 +368,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         {
             var die = pair.Key;
             var data = pair.Value;
+            var physicalDie = die as Die;
             bool isPlayer = false;
             sim.ownership.TryGetValue(die, out isPlayer);
 
@@ -378,6 +380,24 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             int value = useDesiredOutcome && data.valueOverride.HasValue
                 ? data.valueOverride.Value
                 : data.valueAtLastStep;
+
+            var upgrade = isPlayer ? die.GetComponent<DieUpgradeState>() : null;
+            if (upgrade && upgrade.IsUpgraded && physicalDie)
+            {
+                int resolvedValue = upgrade.ResolveFace(value, physicalDie.SideCount);
+                if (resolvedValue != data.valueAtLastStep)
+                {
+                    data.valueOverride = resolvedValue;
+                    data.valueOverrideOffsetRotation =
+                        ComputeRotationSideToSide(physicalDie, data.valueAtLastStep, resolvedValue);
+                    data.forceVisualOverride = true;
+                }
+                value = resolvedValue;
+                result.playerUpgradeScoreBonus += upgrade.GetScoreBonus(
+                    value,
+                    gameState != null ? gameState.currentRound.Value : 1);
+                result.playerUpgradeCurrencyBonus += upgrade.GetWinCurrencyBonus(value);
+            }
 
             if (isPlayer)
                 result.playerValues.Add(value);
@@ -400,6 +420,8 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
 
         if (playerBust)
             playerTotal = 0;
+        else
+            playerTotal = Mathf.Max(0, playerTotal + result.playerUpgradeScoreBonus);
         if (opponentBust)
             opponentTotal = 0;
 
@@ -490,6 +512,15 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             var physical = GameObject.Instantiate(sourceDie.gameObject).GetComponent<Die>();
             if (sourceDie == die)
                 physical.transform.localScale = die.transform.lossyScale;
+
+            var logicalUpgrade = die.GetComponent<DieUpgradeState>();
+            if (logicalUpgrade && logicalUpgrade.IsUpgraded)
+            {
+                var physicalUpgrade = physical.GetComponent<DieUpgradeState>();
+                if (!physicalUpgrade)
+                    physicalUpgrade = physical.gameObject.AddComponent<DieUpgradeState>();
+                physicalUpgrade.CopyFrom(logicalUpgrade);
+            }
 
             SceneManager.MoveGameObjectToScene(physical.gameObject, _lastSimulationScene);
             var rigidbody = physical.GetComponent<Rigidbody>();

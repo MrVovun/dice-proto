@@ -21,6 +21,20 @@ public class RoundModifierRulesTests
     }
 
     [Test]
+    public void EmergencyIgnore_PreservesDieUpgradeScoreBonus()
+    {
+        var state = new RoundModifierState();
+        var effects = new List<GameplayItemEffect> { GameplayItemEffect.EmergencyIgnore };
+        var result = Result(new[] { 1, 5 }, new[] { 3, 3 });
+        result.playerUpgradeScoreBonus = 2;
+
+        RoundModifierRules.ApplyPassivePills(result, effects, state);
+
+        Assert.That(result.playerBust, Is.False);
+        Assert.That(result.playerTotal, Is.EqualTo(7));
+    }
+
+    [Test]
     public void CommonScorePills_ApplyAfterBustCheck()
     {
         var result = Result(new[] { 6, 4 }, new[] { 2, 2, 2 });
