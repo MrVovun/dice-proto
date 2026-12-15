@@ -100,6 +100,12 @@ public sealed class GameplayItemDefinition : ScriptableObject
     [Tooltip("Strength of the texture-preserving tint overlay when no Upgrade Material is assigned. 1 is strongest; lower values keep more of the original die appearance.")]
     [Range(0.05f, 1f), SerializeField] float upgradeOpacity = 1f;
 
+    [Header("Consumable")]
+    [Tooltip("Primary configurable amount. Used for dice-count changes and Credit Card's immediate currency gain. Zero uses the documented default.")]
+    [SerializeField] int consumableValue;
+    [Tooltip("Secondary configurable amount. Credit Card uses this as the next-shop price increase. Zero uses the documented default.")]
+    [SerializeField] int consumableSecondaryValue;
+
     public string ItemId => string.IsNullOrWhiteSpace(itemId) ? name : itemId;
     public string DisplayName => string.IsNullOrWhiteSpace(displayName) ? ItemId : displayName;
     public string Description => description;
@@ -113,6 +119,8 @@ public sealed class GameplayItemDefinition : ScriptableObject
     public float UpgradeChance => Mathf.Clamp01(upgradeChance);
     public int AffectedSideCount => Mathf.Max(0, affectedSideCount);
     public Material UpgradeMaterial => upgradeMaterial;
+    public int ConsumableValue => consumableValue;
+    public int ConsumableSecondaryValue => consumableSecondaryValue;
     public Color UpgradeTint
     {
         get

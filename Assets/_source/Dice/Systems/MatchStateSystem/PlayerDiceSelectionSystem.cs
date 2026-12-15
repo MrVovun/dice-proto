@@ -76,6 +76,11 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         {
             gameState.matchState.AddListener(OnMatchStateChanged);
         }
+        if (shopState != null)
+        {
+            shopState.consumableUsed.AddListener(OnConsumableUsed);
+            shopState.activeConsumables.AddListener(OnActiveConsumablesChanged);
+        }
     }
 
     void OnMatchStateChanged(MatchState state)
@@ -139,6 +144,7 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             {
                 selected[cursorIndex] = !selected[cursorIndex];
                 UpdateHighlights();
+                UpdateEarbudPreview();
             }
         }
 
@@ -159,6 +165,9 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             return true;
 
         if (gameState.matchState.Value != MatchState.RoundDeclaration)
+            return false;
+
+        if (shopState != null && shopState.consumableNavigationActive.Value)
             return false;
 
         if (cameraState == null)
@@ -209,7 +218,15 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
 
         List<BaseDie> opponentDice = new List<BaseDie>();
         if (mirrorSelectionToOpponent)
-            opponentDice = BuildOpponentDiceSelection(playerDice);
+        {
+            bool earbudActive = ConsumableRules.HasEffect(
+                shopState != null ? shopState.activeConsumables.Value : null,
+                GameplayItemEffect.Earbud);
+            List<BaseDie> preview = gameState.opponentSelectedDice.Value;
+            opponentDice = earbudActive && preview != null && preview.Count > 0
+                ? new List<BaseDie>(preview)
+                : BuildOpponentDiceSelection(playerDice);
+        }
 
         using (gameState.Scope(this))
         {
@@ -280,6 +297,20 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         {
             SetHighlightsEnabled(false);
         }
+
+        UpdateEarbudPreview();
+    }
+
+    void OnConsumableUsed(BB_ShopState.ShopItemSlot _)
+    {
+        // The GDD treats dice and consumable commitment as mutually exclusive.
+        // Using one consumable clears the current declaration without consuming the round.
+        ResetSelection();
+    }
+
+    void OnActiveConsumablesChanged(List<BB_ShopState.ShopItemSlot> _)
+    {
+        UpdateEarbudPreview();
     }
 
     void EnsureHighlightsFromDice()
@@ -356,6 +387,9 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
                 maxCount = Mathf.Min(maxCount, configuredMax);
         }
 
+        target += ConsumableRules.GetOpponentDiceCountAdjustment(
+            shopState != null ? shopState.activeConsumables.Value : null);
+
         GetAllowedDeclarationRange(availableCount, out int ruleMinimum, out int ruleMaximum);
         minCount = Mathf.Max(minCount, ruleMinimum);
         maxCount = Mathf.Min(maxCount, ruleMaximum);
@@ -386,6 +420,35 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         return result;
     }
 
+    void UpdateEarbudPreview()
+    {
+        if (gameState == null || shopState == null ||
+            gameState.matchState.Value != MatchState.RoundDeclaration)
+            return;
+
+        bool revealed = ConsumableRules.HasEffect(
+            shopState.activeConsumables.Value,
+            GameplayItemEffect.Earbud);
+        using (gameState.Scope(this))
+        {
+            gameState.opponentSelectedDice.Value = revealed
+                ? BuildOpponentDiceSelection(GetCurrentlySelectedDice())
+                : new List<BaseDie>();
+        }
+    }
+
+    List<BaseDie> GetCurrentlySelectedDice()
+    {
+        var result = new List<BaseDie>();
+        var diceList = bench != null ? bench.RuntimeDice : null;
+        for (int i = 0; diceList != null && i < diceList.Count; i++)
+        {
+            if (diceList[i] && i < selected.Length && selected[i])
+                result.Add(diceList[i]);
+        }
+        return result;
+    }
+
     public void GetAllowedDeclarationRange(out int minimum, out int maximum)
     {
         int available = bench != null && bench.RuntimeDice != null
@@ -403,6 +466,17 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             gameState != null ? gameState.ownedTableRules.Value : null,
             out minimum,
             out maximum);
+    }
+
+    void OnDestroy()
+    {
+        if (gameState != null)
+            gameState.matchState.RemoveListener(OnMatchStateChanged);
+        if (shopState != null)
+        {
+            shopState.consumableUsed.RemoveListener(OnConsumableUsed);
+            shopState.activeConsumables.RemoveListener(OnActiveConsumablesChanged);
+        }
     }
 
 }

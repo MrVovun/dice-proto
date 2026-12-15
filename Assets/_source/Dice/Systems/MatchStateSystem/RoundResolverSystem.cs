@@ -196,8 +196,10 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
             return;
 
         var passiveEffects = GetPassivePillEffects();
-        // The physical roll already contains die-upgrade results. Pills resolve next,
-        // including bust protection. Bust is then locked before table score rules.
+        var activeConsumables = shopState != null ? shopState.activeConsumables.Value : null;
+        // The physical roll already contains die-upgrade and on-roll consumable results.
+        // Post-roll consumables resolve before pills; table score rules remain last.
+        ConsumableRules.ApplyPostRoll(result, activeConsumables);
         RoundModifierRules.ApplyPassivePills(result, passiveEffects, modifierState);
         ApplyTableScoreRules(result);
 
@@ -224,7 +226,10 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
                 modifierState);
 
             int rewardModifier = GetCurrencyRewardModifier();
-            if (playerWinsRound)
+            bool suppressRoundPayout = ConsumableRules.HasEffect(
+                activeConsumables,
+                GameplayItemEffect.FunGame);
+            if (playerWinsRound && !suppressRoundPayout)
             {
                 int roundReward = RoundRules.CalculateWinPayout(
                     GetRoundWinReward(),

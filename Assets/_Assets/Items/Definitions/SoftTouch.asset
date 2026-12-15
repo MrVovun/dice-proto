@@ -1,0 +1,24 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00f607e2da2c40efab7237ff0645e534, type: 3}
+  m_Name: SoftTouch
+  m_EditorClassIdentifier: Dice.Core::GameplayItemDefinition
+  itemId: soft_touch
+  displayName: Soft Touch
+  description: Makes the opponent roll one fewer die this round.
+  category: 2
+  rarity: 0
+  effect: 32
+  basePrice: 3
+  visualPrefab: {fileID: 2911082399561294137, guid: eba3c4988ba924f40b035695c63e6050, type: 3}
+  consumableValue: 1
+  consumableSecondaryValue: 0

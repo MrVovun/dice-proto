@@ -59,6 +59,9 @@ public class ShopSystem : SystemBase<BB_ShopState>
     List<Vector3> shopSpawnedBaseScales = new List<Vector3>();
     List<Renderer> shopSelectionHighlights = new List<Renderer>();
     List<GameObject> inventorySpawned = new List<GameObject>();
+    List<Vector3> inventorySpawnedBasePositions = new List<Vector3>();
+    List<Vector3> inventorySpawnedBaseScales = new List<Vector3>();
+    List<Renderer> inventorySelectionHighlights = new List<Renderer>();
 
     bool cachedCursorVisible;
     CursorLockMode cachedCursorLock;
@@ -68,6 +71,8 @@ public class ShopSystem : SystemBase<BB_ShopState>
     Vector3 refreshButtonBaseScale = Vector3.one;
     Vector3 continueButtonBaseScale = Vector3.one;
     int lastItemNavigationIndex;
+    int pendingShopPriceModifier;
+    int activeShopPriceModifier;
 
     protected override void Start()
     {
@@ -90,6 +95,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
             shopState.shopSlots.AddListener(OnShopSlotsChanged);
             SetPendingUpgradeIndex(-1);
             SetNavigationIndex(-1);
+            SetConsumableNavigation(false, -1);
         }
 
         if (gameState != null)
@@ -121,7 +127,11 @@ public class ShopSystem : SystemBase<BB_ShopState>
         {
             shopState.shopSlots.Value = new List<BB_ShopState.ShopItemSlot>();
             shopState.inventorySlots.Value = new List<BB_ShopState.ShopItemSlot>();
+            shopState.activeConsumables.Value = new List<BB_ShopState.ShopItemSlot>();
         }
+        SetConsumableNavigation(false, -1);
+        pendingShopPriceModifier = 0;
+        activeShopPriceModifier = 0;
 
         UpdateShopControls();
     }
@@ -130,7 +140,10 @@ public class ShopSystem : SystemBase<BB_ShopState>
     {
         base.Update();
         if (!IsShopNavigationEnabled())
+        {
+            UpdateConsumableNavigation();
             return;
+        }
 
         if (Pressed(KeyCode.A, Key.A) || Pressed(KeyCode.LeftArrow, Key.LeftArrow))
             MoveHorizontalNavigation(-1);
@@ -155,6 +168,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
         if (state == MatchState.Shopping)
         {
+            SetConsumableNavigation(false, -1);
             cachedCursorVisible = Cursor.visible;
             cachedCursorLock = Cursor.lockState;
             Cursor.visible = true;
@@ -163,7 +177,10 @@ public class ShopSystem : SystemBase<BB_ShopState>
             // Normal flow refreshes via GameEvents.shopOpenRequest.
             // Keep this fallback for setups where GameEvents isn't wired.
             if (gameEvents == null)
+            {
+                ActivatePendingShopPriceModifier();
                 RefreshShop(false);
+            }
 
             EnsureNavigationSelectionValid(1);
         }
@@ -173,6 +190,17 @@ public class ShopSystem : SystemBase<BB_ShopState>
             Cursor.visible = cachedCursorVisible;
             Cursor.lockState = cachedCursorLock;
             ClearShopVisuals();
+        }
+
+        if (state == MatchState.RoundDeclaration)
+        {
+            SetConsumableNavigation(false, -1);
+            using (shopState.Scope(this))
+                shopState.activeConsumables.Value = new List<BB_ShopState.ShopItemSlot>();
+        }
+        else if (state != MatchState.RoundEnd)
+        {
+            SetConsumableNavigation(false, -1);
         }
     }
 
@@ -228,7 +256,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
             {
                 itemId = definition.ItemId,
                 definition = definition,
-                price = definition.BasePrice,
+                price = Mathf.Max(0, definition.BasePrice + activeShopPriceModifier),
                 position = (shopSlotAnchors != null && i < shopSlotAnchors.Length && shopSlotAnchors[i]) ? shopSlotAnchors[i].position : Vector3.zero
             };
             slots.Add(slot);
@@ -249,6 +277,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
         if (gameState == null || gameState.matchState.Value != MatchState.Shopping)
             return;
 
+        ActivatePendingShopPriceModifier();
         RefreshShop(false);
     }
 
@@ -345,6 +374,8 @@ public class ShopSystem : SystemBase<BB_ShopState>
         if (IsDieUpgradeSelectionActive())
             ClearPendingDieUpgrade(true);
 
+        activeShopPriceModifier = 0;
+
         using (gameState.Scope(this))
             gameState.matchState.Value = MatchState.RoundDeclaration;
     }
@@ -359,6 +390,211 @@ public class ShopSystem : SystemBase<BB_ShopState>
     {
         return gameState != null && gameState.matchState.Value == MatchState.Shopping &&
                !IsDieUpgradeSelectionActive();
+    }
+
+    void UpdateConsumableNavigation()
+    {
+        if (shopState == null || gameState == null ||
+            gameState.matchState.Value != MatchState.RoundDeclaration ||
+            (cameraState != null && cameraState.cameraState.Value != CameraState.LockedOnDiceRoll))
+        {
+            if (shopState != null && shopState.consumableNavigationActive.Value)
+                SetConsumableNavigation(false, -1);
+            UpdateInventoryNavigationVisuals();
+            return;
+        }
+
+        bool active = shopState.consumableNavigationActive.Value;
+        if (!active)
+        {
+            if ((Pressed(KeyCode.S, Key.S) || Pressed(KeyCode.DownArrow, Key.DownArrow)) &&
+                TryGetFirstConsumableIndex(out int firstIndex))
+            {
+                SetConsumableNavigation(true, firstIndex);
+                UpdateInventoryNavigationVisuals();
+            }
+            return;
+        }
+
+        if (Pressed(KeyCode.W, Key.W) || Pressed(KeyCode.UpArrow, Key.UpArrow))
+        {
+            SetConsumableNavigation(false, -1);
+            UpdateInventoryNavigationVisuals();
+            return;
+        }
+
+        if (Pressed(KeyCode.A, Key.A) || Pressed(KeyCode.LeftArrow, Key.LeftArrow))
+            MoveConsumableNavigation(-1);
+        else if (Pressed(KeyCode.D, Key.D) || Pressed(KeyCode.RightArrow, Key.RightArrow))
+            MoveConsumableNavigation(1);
+
+        if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
+            UseSelectedConsumable();
+    }
+
+    void MoveConsumableNavigation(int direction)
+    {
+        List<int> indices = GetConsumableInventoryIndices();
+        if (indices.Count == 0)
+        {
+            SetConsumableNavigation(false, -1);
+            UpdateInventoryNavigationVisuals();
+            return;
+        }
+
+        int current = shopState.consumableNavigationIndex.Value;
+        int position = indices.IndexOf(current);
+        if (position < 0)
+            position = 0;
+        else
+        {
+            position += direction;
+            position = wrapKeyboardNavigation
+                ? (position % indices.Count + indices.Count) % indices.Count
+                : Mathf.Clamp(position, 0, indices.Count - 1);
+        }
+
+        SetConsumableNavigation(true, indices[position]);
+        UpdateInventoryNavigationVisuals();
+    }
+
+    void UseSelectedConsumable()
+    {
+        int index = shopState != null ? shopState.consumableNavigationIndex.Value : -1;
+        List<BB_ShopState.ShopItemSlot> inventory = shopState != null
+            ? shopState.inventorySlots.Value
+            : null;
+        if (inventory == null || index < 0 || index >= inventory.Count)
+        {
+            SendConsumableFeedback("No consumable selected.");
+            return;
+        }
+
+        BB_ShopState.ShopItemSlot slot = inventory[index];
+        GameplayItemDefinition definition = slot != null ? slot.definition : null;
+        if (!definition || definition.Category != GameplayItemCategory.Consumable ||
+            definition.Effect == GameplayItemEffect.None)
+        {
+            SendConsumableFeedback("That item cannot be consumed.");
+            return;
+        }
+
+        if (definition.Effect == GameplayItemEffect.CreditCard)
+        {
+            int currency = ConsumableRules.PositiveOrDefault(definition.ConsumableValue, 5);
+            int priceIncrease = ConsumableRules.PositiveOrDefault(
+                definition.ConsumableSecondaryValue, 1);
+            using (gameState.Scope(this))
+                gameState.currentCurrency.Value += currency;
+            pendingShopPriceModifier += priceIncrease;
+        }
+
+        var active = shopState.activeConsumables.Value != null
+            ? new List<BB_ShopState.ShopItemSlot>(shopState.activeConsumables.Value)
+            : new List<BB_ShopState.ShopItemSlot>();
+        active.Add(slot);
+
+        var updatedInventory = new List<BB_ShopState.ShopItemSlot>(inventory);
+        updatedInventory[index] = null;
+        DestroyInventoryVisual(index);
+
+        using (shopState.Scope(this))
+        {
+            shopState.inventorySlots.Value = updatedInventory;
+            shopState.activeConsumables.Value = active;
+            shopState.consumableUsed.Invoke(slot, this);
+        }
+
+        SendConsumableFeedback(GetConsumableUseMessage(definition));
+
+        List<int> remaining = GetConsumableInventoryIndices(updatedInventory);
+        if (remaining.Count == 0)
+            SetConsumableNavigation(false, -1);
+        else
+        {
+            int next = remaining[0];
+            for (int i = 0; i < remaining.Count; i++)
+            {
+                if (remaining[i] > index)
+                {
+                    next = remaining[i];
+                    break;
+                }
+            }
+            SetConsumableNavigation(true, next);
+        }
+        UpdateInventoryNavigationVisuals();
+    }
+
+    string GetConsumableUseMessage(GameplayItemDefinition definition)
+    {
+        if (!definition)
+            return "Consumable used.";
+
+        switch (definition.Effect)
+        {
+            case GameplayItemEffect.Earbud:
+                return "Earbud used. Opponent's planned dice are now shown in the HUD.";
+            case GameplayItemEffect.CreditCard:
+                int currency = ConsumableRules.PositiveOrDefault(definition.ConsumableValue, 5);
+                int priceIncrease = ConsumableRules.PositiveOrDefault(
+                    definition.ConsumableSecondaryValue, 1);
+                return $"Credit Card used: +{currency} cigarettes; next shop prices +{priceIncrease}.";
+            default:
+                return $"Used {definition.DisplayName}.";
+        }
+    }
+
+    void SendConsumableFeedback(string message)
+    {
+        if (shopState == null)
+            return;
+        using (shopState.Scope(this))
+            shopState.consumableFeedback.Invoke(message, this);
+    }
+
+    void SetConsumableNavigation(bool active, int inventoryIndex)
+    {
+        if (shopState == null)
+            return;
+        using (shopState.Scope(this))
+        {
+            shopState.consumableNavigationActive.Value = active;
+            shopState.consumableNavigationIndex.Value = active ? inventoryIndex : -1;
+        }
+    }
+
+    bool TryGetFirstConsumableIndex(out int index)
+    {
+        List<int> indices = GetConsumableInventoryIndices();
+        index = indices.Count > 0 ? indices[0] : -1;
+        return index >= 0;
+    }
+
+    List<int> GetConsumableInventoryIndices()
+    {
+        return GetConsumableInventoryIndices(shopState != null ? shopState.inventorySlots.Value : null);
+    }
+
+    static List<int> GetConsumableInventoryIndices(List<BB_ShopState.ShopItemSlot> inventory)
+    {
+        var indices = new List<int>();
+        if (inventory == null)
+            return indices;
+
+        for (int i = 0; i < inventory.Count; i++)
+        {
+            GameplayItemDefinition definition = inventory[i] != null ? inventory[i].definition : null;
+            if (definition && definition.Category == GameplayItemCategory.Consumable)
+                indices.Add(i);
+        }
+        return indices;
+    }
+
+    void ActivatePendingShopPriceModifier()
+    {
+        activeShopPriceModifier = Mathf.Max(0, pendingShopPriceModifier);
+        pendingShopPriceModifier = 0;
     }
 
     void MoveHorizontalNavigation(int direction)
@@ -631,10 +867,17 @@ public class ShopSystem : SystemBase<BB_ShopState>
         var parent = inventoryItemsParent ? inventoryItemsParent : null;
         var go = GameObject.Instantiate(prefab, slot.position, Quaternion.identity, parent);
         EnsureListSize(inventorySpawned, index + 1);
+        EnsureListSize(inventorySpawnedBasePositions, index + 1);
+        EnsureListSize(inventorySpawnedBaseScales, index + 1);
+        EnsureListSize(inventorySelectionHighlights, index + 1);
         // Destroy any previous instance in that slot
         if (inventorySpawned[index])
             GameObject.Destroy(inventorySpawned[index]);
         inventorySpawned[index] = go;
+        inventorySpawnedBasePositions[index] = go.transform.position;
+        inventorySpawnedBaseScales[index] = go.transform.localScale;
+        inventorySelectionHighlights[index] = CreateItemSelectionHighlight(go);
+        UpdateInventoryNavigationVisuals();
     }
 
     void ClearShopVisuals()
@@ -658,6 +901,44 @@ public class ShopSystem : SystemBase<BB_ShopState>
                 GameObject.Destroy(inventorySpawned[i]);
         }
         inventorySpawned.Clear();
+        inventorySpawnedBasePositions.Clear();
+        inventorySpawnedBaseScales.Clear();
+        inventorySelectionHighlights.Clear();
+    }
+
+    void DestroyInventoryVisual(int index)
+    {
+        if (index < 0 || index >= inventorySpawned.Count)
+            return;
+        if (inventorySpawned[index])
+            GameObject.Destroy(inventorySpawned[index]);
+        inventorySpawned[index] = null;
+        if (index < inventorySelectionHighlights.Count)
+            inventorySelectionHighlights[index] = null;
+    }
+
+    void UpdateInventoryNavigationVisuals()
+    {
+        bool active = shopState != null && shopState.consumableNavigationActive.Value &&
+                      gameState != null && gameState.matchState.Value == MatchState.RoundDeclaration;
+        int selectedIndex = active ? shopState.consumableNavigationIndex.Value : -1;
+
+        for (int i = 0; i < inventorySpawned.Count; i++)
+        {
+            GameObject item = inventorySpawned[i];
+            if (!item)
+                continue;
+
+            bool selected = i == selectedIndex;
+            if (i < inventorySpawnedBasePositions.Count)
+                item.transform.position = inventorySpawnedBasePositions[i] +
+                                          (selected ? Vector3.up * selectedItemLift : Vector3.zero);
+            if (i < inventorySpawnedBaseScales.Count)
+                item.transform.localScale = inventorySpawnedBaseScales[i] *
+                                            (selected ? selectedItemScale : 1f);
+            if (i < inventorySelectionHighlights.Count && inventorySelectionHighlights[i])
+                inventorySelectionHighlights[i].enabled = selected;
+        }
     }
 
     void DestroyShopVisual(int index)

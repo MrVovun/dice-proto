@@ -23,6 +23,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
     BB_GameState gameState;
     BB_Debug debug;
     BB_GameEvents gameEvents;
+    BB_ShopState shopState;
 
     TablePhysicsRoot _tablePhysicsRoot;
     readonly List<Transform> _playerLauncherMounts = new List<Transform>();
@@ -49,6 +50,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         gameState = GetBlackboard(DiceBlackboards.GameState) as BB_GameState;
         debug = GetBlackboard(DiceBlackboards.Debug) as BB_Debug;
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
+        shopState = GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
 
         if (debug != null)
         {
@@ -393,6 +395,25 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
                     data.forceVisualOverride = true;
                 }
                 value = resolvedValue;
+            }
+
+            if (isPlayer && value == 1 && physicalDie && physicalDie.SideCount > 1 &&
+                ConsumableRules.HasEffect(
+                    shopState != null ? shopState.activeConsumables.Value : null,
+                    GameplayItemEffect.FunGame))
+            {
+                int safeValue = Random.Range(2, physicalDie.SideCount + 1);
+                data.valueOverride = safeValue;
+                data.valueOverrideOffsetRotation =
+                    ComputeRotationSideToSide(physicalDie, data.valueAtLastStep, safeValue);
+                data.forceVisualOverride = true;
+                value = safeValue;
+            }
+
+            // Consumables resolve after die upgrades, so upgrade rewards must use
+            // the final face that will actually be scored.
+            if (upgrade && upgrade.IsUpgraded)
+            {
                 result.playerUpgradeScoreBonus += upgrade.GetScoreBonus(
                     value,
                     gameState != null ? gameState.currentRound.Value : 1);

@@ -60,6 +60,18 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     [SerializeField, Min(0f), Tooltip("Seconds from the start of Jester's shooting animation at which his current pose is frozen.")]
     float shopkeeperFreezeTime = 1.1f;
 
+    [Header("Shopkeeper Execution Blood")]
+    [SerializeField, Tooltip("Spawned on the victim at the same cue as Jester's muzzle flash and the victim's fall.")]
+    GameObject shopkeeperBloodSplatPrefab;
+    [SerializeField, Tooltip("Offset from the victim's upper chest, in that bone's local space.")]
+    Vector3 shopkeeperBloodLocalOffset = Vector3.zero;
+    [SerializeField, Tooltip("Additional local rotation applied after the victim bone rotation and the prefab's authored rotation.")]
+    Vector3 shopkeeperBloodLocalEuler = Vector3.zero;
+    [SerializeField, Min(0.01f)] float shopkeeperBloodScale = 1f;
+    [SerializeField, Min(0.1f)] float shopkeeperBloodLifetime = 4f;
+    [SerializeField, Tooltip("Render layer used by the spawned splatter so it follows the project's VFX camera/render path.")]
+    string shopkeeperBloodVfxLayer = "vfx";
+
     [Header("Shopkeeper Execution Camera")]
     [SerializeField] bool useShopkeeperExecutionCamera = true;
     [SerializeField] Transform shopkeeperGunCameraPose;
@@ -109,6 +121,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
     Coroutine delayedDefeatSoundCoroutine;
     Coroutine shopkeeperCameraCoroutine;
     Coroutine shopkeeperFreezeCoroutine;
+    GameObject activeShopkeeperBloodSplat;
     float forcedDefeatSoundEndTime;
     bool isDestroying;
 
@@ -297,6 +310,9 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         if (victimDelay > 0f)
             yield return new WaitForSecondsRealtime(victimDelay);
 
+        if (opponent != OpponentId.Jester && shooter)
+            SpawnShopkeeperBloodSplat(victim, victimVisual);
+
         bool victimPlayed = victim && victim.runtimeAnimatorController != null &&
                             TryPlayRequestedAnimation(victim, opponentLoseTrigger, false);
 
@@ -323,6 +339,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         StopShopkeeperExecutionCamera(true);
         StopShopkeeperPoseFreeze(true);
         StopJesterShotVfx();
+        StopShopkeeperBloodSplat();
         SetShopkeeperExecutionProps(false);
         if (opponent != OpponentId.Jester)
             PlayShopkeeperIdle();
@@ -467,6 +484,67 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         var particles = FindJesterShotParticles();
         StopParticles(particles);
         StopParticles(FindShotParticles(shopkeeperJester));
+    }
+
+    void SpawnShopkeeperBloodSplat(Animator victim, GameObject victimVisual)
+    {
+        StopShopkeeperBloodSplat();
+        if (!shopkeeperBloodSplatPrefab)
+            return;
+
+        Transform anchor = FindShopkeeperBloodAnchor(victim, victimVisual);
+        if (!anchor)
+            return;
+
+        Vector3 position = anchor.TransformPoint(shopkeeperBloodLocalOffset);
+        Quaternion rotation = anchor.rotation *
+                              Quaternion.Euler(shopkeeperBloodLocalEuler) *
+                              shopkeeperBloodSplatPrefab.transform.rotation;
+        activeShopkeeperBloodSplat = Instantiate(shopkeeperBloodSplatPrefab, position, rotation);
+        activeShopkeeperBloodSplat.transform.localScale =
+            Vector3.Scale(shopkeeperBloodSplatPrefab.transform.localScale,
+                Vector3.one * Mathf.Max(0.01f, shopkeeperBloodScale));
+
+        int vfxLayer = LayerMask.NameToLayer(shopkeeperBloodVfxLayer);
+        if (vfxLayer >= 0)
+            SetLayerRecursively(activeShopkeeperBloodSplat.transform, vfxLayer);
+
+        Destroy(activeShopkeeperBloodSplat, Mathf.Max(0.1f, shopkeeperBloodLifetime));
+    }
+
+    static Transform FindShopkeeperBloodAnchor(Animator victim, GameObject victimVisual)
+    {
+        if (victim && victim.isHuman)
+        {
+            Transform anchor = victim.GetBoneTransform(HumanBodyBones.UpperChest);
+            if (!anchor)
+                anchor = victim.GetBoneTransform(HumanBodyBones.Chest);
+            if (!anchor)
+                anchor = victim.GetBoneTransform(HumanBodyBones.Head);
+            if (anchor)
+                return anchor;
+        }
+
+        if (victim)
+            return victim.transform;
+        return victimVisual ? victimVisual.transform : null;
+    }
+
+    static void SetLayerRecursively(Transform root, int layer)
+    {
+        if (!root)
+            return;
+
+        root.gameObject.layer = layer;
+        for (int i = 0; i < root.childCount; i++)
+            SetLayerRecursively(root.GetChild(i), layer);
+    }
+
+    void StopShopkeeperBloodSplat()
+    {
+        if (activeShopkeeperBloodSplat)
+            Destroy(activeShopkeeperBloodSplat);
+        activeShopkeeperBloodSplat = null;
     }
 
     static void StopParticles(ParticleSystem[] particles)
@@ -1345,6 +1423,7 @@ public class AnimationSystem : SystemBase<BB_Dummy>
         StopShopkeeperExecutionCamera(true);
         StopShopkeeperPoseFreeze(true);
         StopJesterShotVfx();
+        StopShopkeeperBloodSplat();
         forcedDefeatSoundEndTime = 0f;
 
         if (killPreRollCoroutine != null)

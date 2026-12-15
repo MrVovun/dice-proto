@@ -51,6 +51,7 @@ public class UIDiceSelectionStatus : MonoBehaviour
             gameState.playerRoundWins.AddListenerAndUpdate(_ => UpdateScoreText());
             gameState.opponentRoundWins.AddListenerAndUpdate(_ => UpdateScoreText());
             gameState.currentCurrency.AddListenerAndUpdate(_ => UpdateCurrencyText());
+            gameState.opponentSelectedDice.AddListener(OnOpponentSelectionChanged);
             gameState.ownedTableRules.AddListenerAndUpdate(_ =>
             {
                 UpdateOwnedItemsText();
@@ -243,18 +244,48 @@ public class UIDiceSelectionStatus : MonoBehaviour
             return;
 
         shopState.inventorySlots.AddListenerAndUpdate(OnInventoryChanged);
+        shopState.activeConsumables.AddListener(OnActiveConsumablesChanged);
+        shopState.consumableNavigationActive.AddListener(OnConsumableNavigationChanged);
+        shopState.consumableNavigationIndex.AddListener(OnConsumableNavigationIndexChanged);
         shopStateSubscribed = true;
     }
 
     void OnDestroy()
     {
+        if (gameState)
+            gameState.opponentSelectedDice.RemoveListener(OnOpponentSelectionChanged);
         if (shopStateSubscribed && shopState)
+        {
             shopState.inventorySlots.RemoveListener(OnInventoryChanged);
+            shopState.activeConsumables.RemoveListener(OnActiveConsumablesChanged);
+            shopState.consumableNavigationActive.RemoveListener(OnConsumableNavigationChanged);
+            shopState.consumableNavigationIndex.RemoveListener(OnConsumableNavigationIndexChanged);
+        }
     }
 
     void OnInventoryChanged(List<BB_ShopState.ShopItemSlot> inventory)
     {
         currentInventory = inventory;
+        UpdateOwnedItemsText();
+    }
+
+    void OnOpponentSelectionChanged(List<BaseDie> dice)
+    {
+        UpdateOwnedItemsText();
+    }
+
+    void OnActiveConsumablesChanged(List<BB_ShopState.ShopItemSlot> consumables)
+    {
+        UpdateOwnedItemsText();
+    }
+
+    void OnConsumableNavigationChanged(bool active)
+    {
+        UpdateOwnedItemsText();
+    }
+
+    void OnConsumableNavigationIndexChanged(int index)
+    {
         UpdateOwnedItemsText();
     }
 
@@ -298,6 +329,48 @@ public class UIDiceSelectionStatus : MonoBehaviour
                 if (itemCounts[itemName] > 1)
                     text.Append(" x").Append(itemCounts[itemName]);
             }
+        }
+
+        bool hasConsumable = false;
+        if (currentInventory != null)
+        {
+            for (int i = 0; i < currentInventory.Count; i++)
+            {
+                var slot = currentInventory[i];
+                if (slot != null && slot.definition &&
+                    slot.definition.Category == GameplayItemCategory.Consumable)
+                {
+                    hasConsumable = true;
+                    break;
+                }
+            }
+        }
+
+        bool navigatingConsumables = shopState != null && shopState.consumableNavigationActive.Value;
+        if (navigatingConsumables)
+        {
+            int index = shopState.consumableNavigationIndex.Value;
+            BB_ShopState.ShopItemSlot focused = currentInventory != null && index >= 0 && index < currentInventory.Count
+                ? currentInventory[index]
+                : null;
+            text.Append("\n\nConsumable focus");
+            text.Append("\n").Append(focused != null ? GetItemDisplayName(focused) : "None");
+            text.Append("\nA/D browse | Space use | W dice");
+        }
+        else if (hasConsumable && gameState != null && gameState.matchState.Value == MatchState.RoundDeclaration)
+        {
+            text.Append("\n\nS: consumables");
+        }
+
+        List<BB_ShopState.ShopItemSlot> activeConsumables = shopState != null
+            ? shopState.activeConsumables.Value
+            : null;
+        if (ConsumableRules.HasEffect(activeConsumables, GameplayItemEffect.Earbud))
+        {
+            int plannedDice = gameState != null && gameState.opponentSelectedDice.Value != null
+                ? gameState.opponentSelectedDice.Value.Count
+                : 0;
+            text.Append("\nEarbud: opponent plans ").Append(plannedDice).Append(" dice");
         }
 
         List<TableRuleId> ownedRules = gameState != null ? gameState.ownedTableRules.Value : null;

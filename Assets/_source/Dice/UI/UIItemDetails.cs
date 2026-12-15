@@ -65,8 +65,12 @@ public sealed class UIItemDetails : MonoBehaviour
 
         shopState.shopSlots.RemoveListener(OnShopSlotsChanged);
         shopState.navigationIndex.RemoveListener(OnNavigationChanged);
+        shopState.inventorySlots.RemoveListener(OnInventorySlotsChanged);
+        shopState.consumableNavigationActive.RemoveListener(OnConsumableNavigationChanged);
+        shopState.consumableNavigationIndex.RemoveListener(OnConsumableNavigationIndexChanged);
         shopState.itemPurchased.RemoveListener(OnItemPurchased);
         shopState.purchaseRejected.RemoveListener(OnPurchaseRejected);
+        shopState.consumableFeedback.RemoveListener(OnConsumableFeedback);
     }
 
     void TryBind()
@@ -80,8 +84,12 @@ public sealed class UIItemDetails : MonoBehaviour
 
         shopState.shopSlots.AddListener(OnShopSlotsChanged);
         shopState.navigationIndex.AddListener(OnNavigationChanged);
+        shopState.inventorySlots.AddListener(OnInventorySlotsChanged);
+        shopState.consumableNavigationActive.AddListener(OnConsumableNavigationChanged);
+        shopState.consumableNavigationIndex.AddListener(OnConsumableNavigationIndexChanged);
         shopState.itemPurchased.AddListener(OnItemPurchased);
         shopState.purchaseRejected.AddListener(OnPurchaseRejected);
+        shopState.consumableFeedback.AddListener(OnConsumableFeedback);
         subscribed = true;
         RefreshDisplayedItem();
     }
@@ -111,11 +119,52 @@ public sealed class UIItemDetails : MonoBehaviour
 
     void OnNavigationChanged(int index)
     {
+        if (shopState && shopState.consumableNavigationActive.Value)
+            return;
+
         List<BB_ShopState.ShopItemSlot> slots = shopState ? shopState.shopSlots.Value : null;
         if (slots != null && index >= 0 && index < slots.Count)
             ShowShopSlot(index);
         else
             ClearDetails();
+    }
+
+    void OnInventorySlotsChanged(List<BB_ShopState.ShopItemSlot> _)
+    {
+        if (shopState && shopState.consumableNavigationActive.Value)
+            ShowFocusedConsumable();
+    }
+
+    void OnConsumableNavigationChanged(bool active)
+    {
+        if (active)
+            ShowFocusedConsumable();
+        else if (shopState)
+            OnNavigationChanged(shopState.navigationIndex.Value);
+        else
+            ClearDetails();
+    }
+
+    void OnConsumableNavigationIndexChanged(int index)
+    {
+        if (shopState && shopState.consumableNavigationActive.Value)
+            ShowFocusedConsumable();
+    }
+
+    void ShowFocusedConsumable()
+    {
+        int index = shopState ? shopState.consumableNavigationIndex.Value : -1;
+        List<BB_ShopState.ShopItemSlot> inventory = shopState ? shopState.inventorySlots.Value : null;
+        if (TryGetSlot(inventory, index, out BB_ShopState.ShopItemSlot slot) &&
+            slot.definition.Category == GameplayItemCategory.Consumable)
+        {
+            displayedSlot = -1;
+            Fill(slot, false);
+        }
+        else
+        {
+            ClearDetails();
+        }
     }
 
     void RefreshDisplayedItem()
@@ -186,7 +235,7 @@ public sealed class UIItemDetails : MonoBehaviour
             detailsRoot.SetActive(false);
     }
 
-    void Fill(BB_ShopState.ShopItemSlot slot)
+    void Fill(BB_ShopState.ShopItemSlot slot, bool showPrice = true)
     {
         GameplayItemDefinition definition = slot != null ? slot.definition : null;
         if (!definition)
@@ -201,7 +250,7 @@ public sealed class UIItemDetails : MonoBehaviour
         SetText(descriptionText, definition.Description);
         SetText(categoryText, Nicify(definition.Category.ToString()));
         SetText(rarityText, definition.Rarity.ToString());
-        SetText(priceText, Mathf.Max(0, slot.price).ToString());
+        SetText(priceText, showPrice ? Mathf.Max(0, slot.price).ToString() : string.Empty);
     }
 
     void OnItemPurchased(BB_ShopState.ShopItemSlot slot)
@@ -213,6 +262,11 @@ public sealed class UIItemDetails : MonoBehaviour
     void OnPurchaseRejected(string reason)
     {
         ShowConfirmation(FormatMessage(rejectionMessageFormat, reason));
+    }
+
+    void OnConsumableFeedback(string message)
+    {
+        ShowConfirmation(message);
     }
 
     public void ShowConfirmation(string message)
