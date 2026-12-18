@@ -359,6 +359,7 @@ public class DiceBenchSystem : MonoBehaviour
             DieSides.D6 => gameAssets.dice_6,
             DieSides.D8 => gameAssets.dice_8,
             DieSides.D10 => gameAssets.dice_10,
+            DieSides.D12 => gameAssets.dice_12,
             DieSides.D20 => gameAssets.dice_20,
             _ => null
         };

@@ -1,6 +1,8 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
+using UnityEngine.Serialization;
 using TMPro;
 using BlackboardSource;
 
@@ -22,9 +24,26 @@ public class UIDiceSelectionStatus : MonoBehaviour
     [SerializeField] TMP_Text currencyText;
     [SerializeField] TMP_Text ownedItemsText;
     [SerializeField] TMP_Text debugHotkeysText;
+
+    [Header("Score Presentation")]
+    [Tooltip("Optional parent for fixed-size score popups. Defaults to this component's parent Canvas.")]
+    [SerializeField] RectTransform scorePopupRoot;
+    [Tooltip("Optional styled TMP template. A readable fallback is created when this is empty.")]
+    [SerializeField] TMP_Text scorePopupTemplate;
+    [SerializeField, Min(0.1f)] float scorePopupLifetime = 1.65f;
+    [SerializeField, Min(0f)] float scorePopupRise = 70f;
+    [FormerlySerializedAs("modifierPopupDelay")]
+    [Tooltip("Seconds between every die, upgrade, and modifier popup.")]
+    [SerializeField, Min(0f)] float scorePopupStepDelay = 0.22f;
+    [SerializeField] float scorePopupWorldHeight = 0.35f;
+    [SerializeField] Color playerScoreColor = new Color(1f, 0.78f, 0.08f, 1f);
+    [SerializeField] Color opponentScoreColor = new Color(1f, 0.3f, 0.25f, 1f);
+    [SerializeField] Color modifierScoreColor = new Color(0.35f, 0.95f, 1f, 1f);
     bool gameEventsSubscribed;
     bool shopStateSubscribed;
     List<BB_ShopState.ShopItemSlot> currentInventory;
+    readonly List<GameObject> scorePopups = new List<GameObject>();
+    Coroutine scorePresentationRoutine;
 
     const string DebugHotkeys =
         "DEV KEYS  F6 Win round  |  F7 Lose round  |  F8 Win match  |  F10 +25 cigarettes\n" +
@@ -78,7 +97,7 @@ public class UIDiceSelectionStatus : MonoBehaviour
 
         var die = selection.CurrentDie;
         if (currentDieText)
-            currentDieText.text = die ? WithoutCloneSuffix(die.name) : "No Die";
+            currentDieText.text = die ? GetDieDisplayText(die) : "No Die";
         if (selectedCountText)
         {
             selection.GetAllowedDeclarationRange(out int minimum, out int maximum);
@@ -157,6 +176,197 @@ public class UIDiceSelectionStatus : MonoBehaviour
         rollResultText.text = $"{playerLine} | {opponentLine}\n{winnerLine}";
     }
 
+    void OnRoundScoreReady(BB_GameEvents.RoundResult result)
+    {
+        OnRollResult(result);
+        ClearScorePopups();
+        if (result != null && isActiveAndEnabled)
+            scorePresentationRoutine = StartCoroutine(PresentScore(result));
+    }
+
+    IEnumerator PresentScore(BB_GameEvents.RoundResult result)
+    {
+        if (result.diceResults != null)
+        {
+            for (int i = 0; i < result.diceResults.Count; i++)
+            {
+                BB_GameEvents.DieScoreResult dieResult = result.diceResults[i];
+                if (dieResult == null || !dieResult.die)
+                    continue;
+
+                SpawnScorePopup(
+                    $"+{dieResult.resolvedValue}",
+                    dieResult.die,
+                    dieResult.isPlayer,
+                    dieResult.isPlayer ? playerScoreColor : opponentScoreColor);
+
+                if (scorePopupStepDelay > 0f)
+                    yield return new WaitForSecondsRealtime(scorePopupStepDelay);
+
+                if (dieResult.rolledValue != dieResult.resolvedValue)
+                {
+                    DieUpgradeState upgrade = dieResult.die.GetComponent<DieUpgradeState>();
+                    string source = upgrade && upgrade.IsUpgraded ? upgrade.DisplayName : "Modified roll";
+                    SpawnScorePopup(
+                        $"{source}\n{dieResult.rolledValue} → {dieResult.resolvedValue}",
+                        dieResult.die,
+                        dieResult.isPlayer,
+                        modifierScoreColor,
+                        new Vector2(0f, -44f));
+
+                    if (scorePopupStepDelay > 0f)
+                        yield return new WaitForSecondsRealtime(scorePopupStepDelay);
+                }
+            }
+        }
+
+        if (result.scoreContributions != null)
+        {
+            for (int i = 0; i < result.scoreContributions.Count; i++)
+            {
+                BB_GameEvents.ScoreContribution contribution = result.scoreContributions[i];
+                if (contribution == null || contribution.amount == 0)
+                    continue;
+                if ((contribution.isPlayer && result.playerBust) ||
+                    (!contribution.isPlayer && result.opponentBust))
+                    continue;
+
+                BaseDie anchor = contribution.anchorDie
+                    ? contribution.anchorDie
+                    : FindScoreAnchor(result, contribution.isPlayer);
+                SpawnScorePopup(
+                    $"{FormatSigned(contribution.amount)}\n{contribution.source}",
+                    anchor,
+                    contribution.isPlayer,
+                    modifierScoreColor,
+                    new Vector2(0f, -50f));
+
+                if (scorePopupStepDelay > 0f)
+                    yield return new WaitForSecondsRealtime(scorePopupStepDelay);
+            }
+        }
+
+        scorePresentationRoutine = null;
+    }
+
+    void SpawnScorePopup(
+        string value,
+        BaseDie anchor,
+        bool isPlayer,
+        Color color,
+        Vector2 offset = default)
+    {
+        RectTransform root = ResolveScorePopupRoot();
+        if (!root)
+            return;
+
+        TMP_Text popup;
+        if (scorePopupTemplate)
+        {
+            popup = Instantiate(scorePopupTemplate, root);
+            popup.gameObject.SetActive(true);
+        }
+        else
+        {
+            var popupObject = new GameObject("Score Popup", typeof(RectTransform), typeof(TextMeshProUGUI));
+            popupObject.transform.SetParent(root, false);
+            popup = popupObject.GetComponent<TextMeshProUGUI>();
+            popup.fontSize = currentDieText ? Mathf.Max(34f, currentDieText.fontSize * 1.5f) : 42f;
+            popup.fontStyle = FontStyles.Bold;
+            if (currentDieText && currentDieText.font)
+                popup.font = currentDieText.font;
+        }
+
+        popup.text = value;
+        popup.color = color;
+        popup.alignment = TextAlignmentOptions.Center;
+        popup.raycastTarget = false;
+        var rect = popup.rectTransform;
+        rect.anchorMin = rect.anchorMax = new Vector2(0.5f, 0.5f);
+        rect.pivot = new Vector2(0.5f, 0.5f);
+        rect.sizeDelta = new Vector2(360f, 120f);
+        rect.anchoredPosition = GetScorePopupPosition(root, anchor, isPlayer) + offset;
+        scorePopups.Add(popup.gameObject);
+        StartCoroutine(AnimateScorePopup(popup, rect.anchoredPosition, color));
+    }
+
+    IEnumerator AnimateScorePopup(TMP_Text popup, Vector2 start, Color baseColor)
+    {
+        float elapsed = 0f;
+        while (popup && elapsed < scorePopupLifetime)
+        {
+            elapsed += Time.unscaledDeltaTime;
+            float t = Mathf.Clamp01(elapsed / scorePopupLifetime);
+            popup.rectTransform.anchoredPosition = start + Vector2.up * scorePopupRise * t;
+            Color color = baseColor;
+            color.a *= 1f - Mathf.SmoothStep(0.55f, 1f, t);
+            popup.color = color;
+            yield return null;
+        }
+
+        if (popup)
+        {
+            scorePopups.Remove(popup.gameObject);
+            Destroy(popup.gameObject);
+        }
+    }
+
+    RectTransform ResolveScorePopupRoot()
+    {
+        if (scorePopupRoot)
+            return scorePopupRoot;
+        Canvas canvas = GetComponentInParent<Canvas>();
+        return canvas ? canvas.transform as RectTransform : transform as RectTransform;
+    }
+
+    Vector2 GetScorePopupPosition(RectTransform root, BaseDie anchor, bool isPlayer)
+    {
+        if (anchor && Camera.main)
+        {
+            Canvas canvas = root.GetComponentInParent<Canvas>();
+            Camera uiCamera = canvas && canvas.renderMode != RenderMode.ScreenSpaceOverlay
+                ? (canvas.worldCamera ? canvas.worldCamera : Camera.main)
+                : null;
+            Vector2 screen = Camera.main.WorldToScreenPoint(
+                anchor.transform.position + Vector3.up * scorePopupWorldHeight);
+            if (RectTransformUtility.ScreenPointToLocalPointInRectangle(root, screen, uiCamera, out Vector2 local))
+                return local;
+        }
+
+        float horizontal = Mathf.Max(220f, root.rect.width * 0.22f);
+        return new Vector2(isPlayer ? -horizontal : horizontal, 20f);
+    }
+
+    static BaseDie FindScoreAnchor(BB_GameEvents.RoundResult result, bool isPlayer)
+    {
+        if (result == null || result.diceResults == null)
+            return null;
+        for (int i = result.diceResults.Count - 1; i >= 0; i--)
+        {
+            BB_GameEvents.DieScoreResult entry = result.diceResults[i];
+            if (entry != null && entry.isPlayer == isPlayer && entry.die)
+                return entry.die;
+        }
+        return null;
+    }
+
+    static string FormatSigned(int value) => value >= 0 ? $"+{value}" : value.ToString();
+
+    void ClearScorePopups()
+    {
+        if (scorePresentationRoutine != null)
+        {
+            StopCoroutine(scorePresentationRoutine);
+            scorePresentationRoutine = null;
+        }
+        for (int i = scorePopups.Count - 1; i >= 0; i--)
+        {
+            if (scorePopups[i])
+                Destroy(scorePopups[i]);
+        }
+        scorePopups.Clear();
+    }
+
     void UpdateScoreText()
     {
         if (scoreText == null || gameState == null)
@@ -227,7 +437,8 @@ public class UIDiceSelectionStatus : MonoBehaviour
         if (!gameEvents)
             return;
 
-        gameEvents.rollResult.AddListener(OnRollResult);
+        gameEvents.roundScoreReady.AddListener(OnRoundScoreReady);
+        gameEvents.roundScorePresentationComplete.AddListener(ClearScorePopups);
         gameEvents.roundStart.AddListener(OnRoundStart);
         gameEventsSubscribed = true;
     }
@@ -252,6 +463,13 @@ public class UIDiceSelectionStatus : MonoBehaviour
 
     void OnDestroy()
     {
+        ClearScorePopups();
+        if (gameEventsSubscribed && gameEvents)
+        {
+            gameEvents.roundScoreReady.RemoveListener(OnRoundScoreReady);
+            gameEvents.roundScorePresentationComplete.RemoveListener(ClearScorePopups);
+            gameEvents.roundStart.RemoveListener(OnRoundStart);
+        }
         if (gameState)
             gameState.opponentSelectedDice.RemoveListener(OnOpponentSelectionChanged);
         if (shopStateSubscribed && shopState)
@@ -414,6 +632,16 @@ public class UIDiceSelectionStatus : MonoBehaviour
             return objectName;
 
         return objectName.Substring(0, objectName.Length - cloneSuffix.Length).TrimEnd();
+    }
+
+    static string GetDieDisplayText(BaseDie die)
+    {
+        string label = WithoutCloneSuffix(die.name);
+        DieUpgradeState upgrade = die.GetComponent<DieUpgradeState>();
+        if (!upgrade || upgrade.Type != DieUpgradeType.Brushed || upgrade.AffectedSides.Count == 0)
+            return label;
+
+        return $"{label}\nErased face: {upgrade.AffectedSides[0]}";
     }
 
     TMP_Text FindOrCreateScreenText(string objectName, Vector2 anchoredPosition, Vector2 size)

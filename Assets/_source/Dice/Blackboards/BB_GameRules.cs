@@ -36,6 +36,6 @@ public class BB_GameRules : Blackboard
     [Header("Table Rules")]
     [Tooltip("Number of unique cards shown after every won match.")]
     public BlackboardValue<int> tableRuleOfferCount = new BlackboardValue<int>();
-    [Tooltip("Editable table-rule catalog. D8/D10 entries are withheld until their prefabs are assigned in GameAssets.")]
+    [Tooltip("Editable table-rule catalog. D8/D10/D12 entries are withheld until their prefabs are assigned in GameAssets.")]
     public BlackboardValue<List<TableRuleDefinition>> tableRules = new BlackboardValue<List<TableRuleDefinition>>();
 }

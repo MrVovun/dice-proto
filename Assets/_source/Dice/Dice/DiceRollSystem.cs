@@ -61,7 +61,10 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         }
 
         if (gameEvents != null)
+        {
             gameEvents.rollDiceRequest.AddListener(OnRollDiceRequested);
+            gameEvents.roundScorePresentationComplete.AddListener(ClearRolledDice);
+        }
 
         CreateDiceAudioSources();
 
@@ -382,6 +385,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             int value = useDesiredOutcome && data.valueOverride.HasValue
                 ? data.valueOverride.Value
                 : data.valueAtLastStep;
+            int rolledValue = value;
 
             var upgrade = isPlayer ? die.GetComponent<DieUpgradeState>() : null;
             if (upgrade && upgrade.IsUpgraded && physicalDie)
@@ -414,11 +418,30 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
             // the final face that will actually be scored.
             if (upgrade && upgrade.IsUpgraded)
             {
-                result.playerUpgradeScoreBonus += upgrade.GetScoreBonus(
+                int upgradeScoreBonus = upgrade.GetScoreBonus(
                     value,
                     gameState != null ? gameState.currentRound.Value : 1);
+                result.playerUpgradeScoreBonus += upgradeScoreBonus;
                 result.playerUpgradeCurrencyBonus += upgrade.GetWinCurrencyBonus(value);
+                if (upgradeScoreBonus != 0)
+                {
+                    result.scoreContributions.Add(new BB_GameEvents.ScoreContribution
+                    {
+                        isPlayer = true,
+                        amount = upgradeScoreBonus,
+                        source = upgrade.DisplayName,
+                        anchorDie = die
+                    });
+                }
             }
+
+            result.diceResults.Add(new BB_GameEvents.DieScoreResult
+            {
+                die = die,
+                isPlayer = isPlayer,
+                rolledValue = rolledValue,
+                resolvedValue = value
+            });
 
             if (isPlayer)
                 result.playerValues.Add(value);
@@ -502,15 +525,7 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
 
     public Simulation Simulate(LauncherLayout layout)
     {
-        for (int i = 0; i < _activeDice.Count; i++)
-        {
-            if (_activeDice[i])
-                Destroy(_activeDice[i].gameObject);
-        }
-
-        _activeDice.Clear();
-        _activeDiceRB.Clear();
-        _simulationOwnership.Clear();
+        DestroyRolledDiceObjects();
 
         Simulation sim = new Simulation();
         int currentSimulationStep = 0;
@@ -639,6 +654,28 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
         sim.totalSimSteps = simSteps;
         sim.simTimeStep = fixedStep;
         return sim;
+    }
+
+    /// <summary>Removes the physical dice from the completed roll after score presentation.</summary>
+    public void ClearRolledDice()
+    {
+        if (activeSimulation != null)
+            return;
+
+        DestroyRolledDiceObjects();
+    }
+
+    void DestroyRolledDiceObjects()
+    {
+        for (int i = 0; i < _activeDice.Count; i++)
+        {
+            if (_activeDice[i])
+                Destroy(_activeDice[i].gameObject);
+        }
+
+        _activeDice.Clear();
+        _activeDiceRB.Clear();
+        _simulationOwnership.Clear();
     }
 
     void CreateDiceAudioSources()
@@ -885,7 +922,10 @@ public class DiceRollSystem : SystemBase<BB_Dummy>
     void OnDestroy()
     {
         if (gameEvents != null)
+        {
             gameEvents.rollDiceRequest.RemoveListener(OnRollDiceRequested);
+            gameEvents.roundScorePresentationComplete.RemoveListener(ClearRolledDice);
+        }
 
         if (_delayedLaunchCoroutine != null)
             StopCoroutine(_delayedLaunchCoroutine);

@@ -73,6 +73,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
     int lastItemNavigationIndex;
     int pendingShopPriceModifier;
     int activeShopPriceModifier;
+    bool shoppingInspectionActive;
 
     protected override void Start()
     {
@@ -139,6 +140,9 @@ public class ShopSystem : SystemBase<BB_ShopState>
     protected override void Update()
     {
         base.Update();
+        if (UpdateShoppingInspection())
+            return;
+
         if (!IsShopNavigationEnabled())
         {
             UpdateConsumableNavigation();
@@ -155,7 +159,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
         else if (Pressed(KeyCode.S, Key.S) || Pressed(KeyCode.DownArrow, Key.DownArrow))
             MoveVerticalNavigation(1);
 
-        if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
+        if (Pressed(KeyCode.Space, Key.Space))
             ActivateNavigationSelection();
     }
 
@@ -168,6 +172,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
 
         if (state == MatchState.Shopping)
         {
+            shoppingInspectionActive = false;
             SetConsumableNavigation(false, -1);
             cachedCursorVisible = Cursor.visible;
             cachedCursorLock = Cursor.lockState;
@@ -186,6 +191,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
         }
         else
         {
+            shoppingInspectionActive = false;
             SetNavigationIndex(-1);
             Cursor.visible = cachedCursorVisible;
             Cursor.lockState = cachedCursorLock;
@@ -389,7 +395,39 @@ public class ShopSystem : SystemBase<BB_ShopState>
     bool IsShopNavigationEnabled()
     {
         return gameState != null && gameState.matchState.Value == MatchState.Shopping &&
-               !IsDieUpgradeSelectionActive();
+               !IsDieUpgradeSelectionActive() && !shoppingInspectionActive;
+    }
+
+    bool UpdateShoppingInspection()
+    {
+        bool shopping = gameState != null && gameState.matchState.Value == MatchState.Shopping;
+        if (!shopping)
+        {
+            shoppingInspectionActive = false;
+            return false;
+        }
+
+        // A purchased die upgrade already owns the dice camera until a target is chosen.
+        if (IsDieUpgradeSelectionActive())
+        {
+            shoppingInspectionActive = false;
+            return false;
+        }
+
+        if (Pressed(KeyCode.V, Key.V))
+        {
+            shoppingInspectionActive = !shoppingInspectionActive;
+            if (cameraState != null)
+            {
+                using (cameraState.Scope(this))
+                    cameraState.cameraState.Value = shoppingInspectionActive
+                        ? CameraState.LockedOnDiceRoll
+                        : CameraState.LockedOnJester;
+            }
+            UpdateNavigationVisuals();
+        }
+
+        return shoppingInspectionActive;
     }
 
     void UpdateConsumableNavigation()
@@ -428,7 +466,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
         else if (Pressed(KeyCode.D, Key.D) || Pressed(KeyCode.RightArrow, Key.RightArrow))
             MoveConsumableNavigation(1);
 
-        if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
+        if (Pressed(KeyCode.Space, Key.Space))
             UseSelectedConsumable();
     }
 
@@ -795,7 +833,7 @@ public class ShopSystem : SystemBase<BB_ShopState>
             if (!item)
                 continue;
 
-            bool selected = shopping && i == activeIndex;
+            bool selected = shopping && !shoppingInspectionActive && i == activeIndex;
             if (i < shopSpawnedBasePositions.Count)
                 item.transform.position = shopSpawnedBasePositions[i] +
                                           (selected ? Vector3.up * selectedItemLift : Vector3.zero);
@@ -809,15 +847,17 @@ public class ShopSystem : SystemBase<BB_ShopState>
         int itemCount = GetShopSlotCapacity();
         if (refreshButton)
             refreshButton.transform.localScale = refreshButtonBaseScale *
-                                                 (shopping && activeIndex == itemCount ? selectedActionScale : 1f);
+                                                 (shopping && !shoppingInspectionActive && activeIndex == itemCount ? selectedActionScale : 1f);
         if (continueButton)
             continueButton.transform.localScale = continueButtonBaseScale *
-                                                  (shopping && activeIndex == itemCount + 1 ? selectedActionScale : 1f);
+                                                  (shopping && !shoppingInspectionActive && activeIndex == itemCount + 1 ? selectedActionScale : 1f);
 
         if (shopNavigationHintText)
         {
             shopNavigationHintText.gameObject.SetActive(shopping);
-            shopNavigationHintText.text = "A/D: browse items    W/S: browse actions    Space/Enter: select";
+            shopNavigationHintText.text = shoppingInspectionActive
+                ? "V: return to shop"
+                : "A/D: browse items    W/S: browse actions    Space: select    V: inspect dice/inventory";
         }
     }
 
@@ -1211,6 +1251,9 @@ public class ShopSystem : SystemBase<BB_ShopState>
             shopState.shopSlots.Value = slots;
             shopState.itemPurchased.Invoke(slot, this);
         }
+
+        if (upgrade.Type == DieUpgradeType.Brushed && upgrade.AffectedSides.Count > 0)
+            SendConsumableFeedback($"{definition.DisplayName} applied: face {upgrade.AffectedSides[0]} was erased.");
 
         ClearPendingDieUpgrade(true);
         UpdateShopControls();

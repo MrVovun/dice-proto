@@ -97,6 +97,12 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         if (gameState == null || gameEvents == null)
             return;
 
+        if (gameState.matchState.Value == MatchState.RoundDeclaration &&
+            Pressed(KeyCode.V, Key.V))
+        {
+            ToggleDeclarationCamera();
+        }
+
         bool selectionEnabled = IsSelectionEnabled();
         if (!selectionEnabled)
         {
@@ -113,7 +119,7 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             EnsureHighlightsFromDice();
             UpdateHighlights();
             wasSelectionEnabled = true;
-            // Do not consume the Space/Enter press that opened die-upgrade targeting.
+            // Do not consume the Space press that opened die-upgrade targeting.
             return;
         }
 
@@ -134,7 +140,7 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
         if (cursorMoved)
             UpdateHighlights();
 
-        if (Pressed(KeyCode.Space, Key.Space) || Pressed(KeyCode.Return, Key.Enter))
+        if (Pressed(KeyCode.Space, Key.Space))
         {
             if (choosingUpgradeTarget)
             {
@@ -153,10 +159,29 @@ public class PlayerDiceSelectionSystem : SystemBase<BB_Dummy>
             using (shopState.Scope(this))
                 shopState.dieUpgradeCancelRequest.Invoke(this);
         }
-        else if (!choosingUpgradeTarget && Pressed(KeyCode.E, Key.E))
+        else if (!choosingUpgradeTarget &&
+                 (Pressed(KeyCode.Return, Key.Enter) || Pressed(KeyCode.E, Key.E)))
         {
             CommitSelectionAndRoll();
         }
+    }
+
+    void ToggleDeclarationCamera()
+    {
+        if (cameraState == null)
+            return;
+
+        CameraState current = cameraState.cameraState.Value;
+        CameraState next;
+        if (current == CameraState.LockedOnTable)
+            next = CameraState.LockedOnDiceRoll;
+        else if (current == CameraState.LockedOnDiceRoll)
+            next = CameraState.LockedOnTable;
+        else
+            return;
+
+        using (cameraState.Scope(this))
+            cameraState.cameraState.Value = next;
     }
 
     bool IsSelectionEnabled()

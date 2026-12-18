@@ -99,6 +99,10 @@ public sealed class GameplayItemDefinition : ScriptableObject
     [ColorUsage(true, true), SerializeField] Color upgradeTint = Color.clear;
     [Tooltip("Strength of the texture-preserving tint overlay when no Upgrade Material is assigned. 1 is strongest; lower values keep more of the original die appearance.")]
     [Range(0.05f, 1f), SerializeField] float upgradeOpacity = 1f;
+    [Tooltip("Optional material for the X placed on Brushed Die's erased face. Leave empty for a generated unlit mark.")]
+    [SerializeField] Material brushedFaceMarkMaterial;
+    [SerializeField] Color brushedFaceMarkColor = new Color(0.35f, 0.02f, 0.02f, 1f);
+    [Range(0.2f, 0.9f), SerializeField] float brushedFaceMarkSize = 0.58f;
 
     [Header("Consumable")]
     [Tooltip("Primary configurable amount. Used for dice-count changes and Credit Card's immediate currency gain. Zero uses the documented default.")]
@@ -119,6 +123,9 @@ public sealed class GameplayItemDefinition : ScriptableObject
     public float UpgradeChance => Mathf.Clamp01(upgradeChance);
     public int AffectedSideCount => Mathf.Max(0, affectedSideCount);
     public Material UpgradeMaterial => upgradeMaterial;
+    public Material BrushedFaceMarkMaterial => brushedFaceMarkMaterial;
+    public Color BrushedFaceMarkColor => brushedFaceMarkColor;
+    public float BrushedFaceMarkSize => Mathf.Clamp(brushedFaceMarkSize, 0.2f, 0.9f);
     public int ConsumableValue => consumableValue;
     public int ConsumableSecondaryValue => consumableSecondaryValue;
     public Color UpgradeTint
@@ -151,6 +158,7 @@ public sealed class GameplayItemDefinition : ScriptableObject
 public sealed class DieUpgradeState : MonoBehaviour
 {
     const string TintOverlayName = "UpgradeTintOverlay";
+    const string BrushedMarkPrefix = "BrushedFaceMark";
     const string DiceOverlayLayerName = "dice-outline";
 
     [SerializeField] GameplayItemDefinition definition;
@@ -158,12 +166,16 @@ public sealed class DieUpgradeState : MonoBehaviour
     [SerializeField] int value;
     [SerializeField] float chance;
     [SerializeField] System.Collections.Generic.List<int> affectedSides = new System.Collections.Generic.List<int>();
+    Material generatedBrushedMarkMaterial;
 
     public GameplayItemDefinition Definition => definition;
     public DieUpgradeType Type => type;
     public bool IsUpgraded => type != DieUpgradeType.None;
     public string DisplayName => definition ? definition.DisplayName : type.ToString();
     public System.Collections.Generic.IReadOnlyList<int> AffectedSides => affectedSides;
+    public string RuntimeDescription => type == DieUpgradeType.Brushed && affectedSides.Count > 0
+        ? $"{DisplayName}: face {affectedSides[0]} is erased"
+        : DisplayName;
 
     public bool TryApply(GameplayItemDefinition upgrade, int sideCount)
     {
@@ -238,6 +250,129 @@ public sealed class DieUpgradeState : MonoBehaviour
 
             ApplyTintOverlay(target, tint);
         }
+
+        if (type == DieUpgradeType.Brushed)
+            ApplyBrushedFaceMarks();
+    }
+
+    void ApplyBrushedFaceMarks()
+    {
+        if (affectedSides == null || affectedSides.Count == 0)
+            return;
+
+        Renderer sourceRenderer = null;
+        Renderer[] renderers = GetComponentsInChildren<Renderer>(true);
+        for (int i = 0; i < renderers.Length; i++)
+        {
+            Renderer candidate = renderers[i];
+            if (candidate && candidate is not ParticleSystemRenderer &&
+                candidate.gameObject.name.IndexOf("outline", System.StringComparison.OrdinalIgnoreCase) < 0 &&
+                candidate.gameObject.name.IndexOf("overlay", System.StringComparison.OrdinalIgnoreCase) < 0 &&
+                candidate.gameObject.name.IndexOf(BrushedMarkPrefix, System.StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                sourceRenderer = candidate;
+                break;
+            }
+        }
+        if (!sourceRenderer)
+            return;
+
+        Bounds bounds = sourceRenderer.bounds;
+        float faceSize = Mathf.Max(0.01f, Mathf.Min(bounds.size.x, Mathf.Min(bounds.size.y, bounds.size.z)));
+        Transform[] children = GetComponentsInChildren<Transform>(true);
+        for (int i = 0; i < affectedSides.Count; i++)
+        {
+            int side = affectedSides[i];
+            Transform sideTransform = null;
+            string sideName = $"side-{side}";
+            for (int childIndex = 0; childIndex < children.Length; childIndex++)
+            {
+                if (children[childIndex].name.Equals(sideName, System.StringComparison.OrdinalIgnoreCase))
+                {
+                    sideTransform = children[childIndex];
+                    break;
+                }
+            }
+            if (!sideTransform || transform.Find($"{BrushedMarkPrefix}-{side}"))
+                continue;
+
+            Vector3 normal = sideTransform.forward.normalized;
+            float surfaceDistance = Mathf.Abs(normal.x) * bounds.extents.x +
+                                    Mathf.Abs(normal.y) * bounds.extents.y +
+                                    Mathf.Abs(normal.z) * bounds.extents.z;
+            Vector3 position = bounds.center + normal * (surfaceDistance + faceSize * 0.008f);
+            Quaternion faceRotation = Quaternion.LookRotation(normal, sideTransform.up);
+
+            var markRoot = new GameObject($"{BrushedMarkPrefix}-{side}");
+            markRoot.transform.SetParent(transform, true);
+            markRoot.transform.SetPositionAndRotation(position, faceRotation);
+            int overlayLayer = LayerMask.NameToLayer(DiceOverlayLayerName);
+            markRoot.layer = overlayLayer >= 0 ? overlayLayer : gameObject.layer;
+
+            CreateBrushedMarkStrip(markRoot.transform, -45f, faceSize);
+            CreateBrushedMarkStrip(markRoot.transform, 45f, faceSize);
+        }
+    }
+
+    void CreateBrushedMarkStrip(Transform parent, float angle, float faceSize)
+    {
+        GameObject strip = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        strip.name = $"{BrushedMarkPrefix}-X";
+        Collider collider = strip.GetComponent<Collider>();
+        if (collider)
+            Destroy(collider);
+        strip.layer = parent.gameObject.layer;
+        strip.transform.SetParent(parent, false);
+        strip.transform.localPosition = Vector3.zero;
+        strip.transform.localRotation = Quaternion.Euler(0f, 0f, angle);
+
+        float size = faceSize * definition.BrushedFaceMarkSize;
+        SetWorldScale(strip.transform, new Vector3(size, size * 0.13f, 1f));
+
+        MeshRenderer renderer = strip.GetComponent<MeshRenderer>();
+        renderer.sharedMaterial = definition.BrushedFaceMarkMaterial
+            ? definition.BrushedFaceMarkMaterial
+            : CreateBrushedMarkMaterial();
+        renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        renderer.receiveShadows = false;
+    }
+
+    Material CreateBrushedMarkMaterial()
+    {
+        if (generatedBrushedMarkMaterial)
+            return generatedBrushedMarkMaterial;
+
+        Shader shader = Shader.Find("Universal Render Pipeline/Unlit");
+        if (!shader)
+            shader = Shader.Find("Unlit/Color");
+        if (!shader)
+            return null;
+
+        generatedBrushedMarkMaterial = new Material(shader)
+        {
+            name = "Brushed Face Mark",
+            hideFlags = HideFlags.DontSave
+        };
+        if (generatedBrushedMarkMaterial.HasProperty("_BaseColor"))
+            generatedBrushedMarkMaterial.SetColor("_BaseColor", definition.BrushedFaceMarkColor);
+        if (generatedBrushedMarkMaterial.HasProperty("_Color"))
+            generatedBrushedMarkMaterial.SetColor("_Color", definition.BrushedFaceMarkColor);
+        return generatedBrushedMarkMaterial;
+    }
+
+    static void SetWorldScale(Transform target, Vector3 worldScale)
+    {
+        Vector3 parentScale = target.parent ? target.parent.lossyScale : Vector3.one;
+        target.localScale = new Vector3(
+            parentScale.x != 0f ? worldScale.x / parentScale.x : worldScale.x,
+            parentScale.y != 0f ? worldScale.y / parentScale.y : worldScale.y,
+            parentScale.z != 0f ? worldScale.z / parentScale.z : worldScale.z);
+    }
+
+    void OnDestroy()
+    {
+        if (generatedBrushedMarkMaterial)
+            Destroy(generatedBrushedMarkMaterial);
     }
 
     static void ApplyTintOverlay(Renderer sourceRenderer, Color tint)

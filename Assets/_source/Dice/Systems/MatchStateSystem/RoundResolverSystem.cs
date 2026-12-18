@@ -1,3 +1,5 @@
+using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 #if ENABLE_INPUT_SYSTEM
 using UnityEngine.InputSystem;
@@ -11,11 +13,21 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
     const int DefaultRoundWinReward = 3;
     const int DefaultMatchWinBonus = 5;
 
+    [Header("Score Presentation")]
+    [Tooltip("Camera used after the dice settle and while scores are presented.")]
+    [SerializeField] CameraState scorePresentationCamera = CameraState.LockedOnTable;
+    [Tooltip("Pause after returning to the presentation camera and before score popups appear. This gives the camera blend room to land.")]
+    [Min(0f), SerializeField] float scoreRevealDelay = 0.8f;
+    [Tooltip("Seconds the final dice and score popups remain visible before the round advances.")]
+    [Min(0f), SerializeField] float scorePresentationDuration = 4.5f;
+
     BB_GameState gameState;
     BB_GameEvents gameEvents;
     BB_ShopState shopState;
     BB_GameRules gameRules;
+    BB_CameraState cameraState;
     readonly RoundModifierState modifierState = new RoundModifierState();
+    Coroutine scorePresentationRoutine;
 
     protected override void Awake()
     {
@@ -24,6 +36,7 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
         gameEvents = GetBlackboard(DiceBlackboards.GameEvents) as BB_GameEvents;
         shopState = GetBlackboard(DiceBlackboards.ShopState) as BB_ShopState;
         gameRules = GetBlackboard(DiceBlackboards.GameRules) as BB_GameRules;
+        cameraState = GetBlackboard(DiceBlackboards.CameraState) as BB_CameraState;
 
         if (gameEvents != null)
         {
@@ -37,6 +50,11 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
 
     void OnRunStarted()
     {
+        if (scorePresentationRoutine != null)
+        {
+            StopCoroutine(scorePresentationRoutine);
+            scorePresentationRoutine = null;
+        }
         modifierState.ResetRun();
     }
 
@@ -192,16 +210,76 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
 
     void OnRollResult(BB_GameEvents.RoundResult result)
     {
-        if (gameState == null || result == null)
+        if (gameState == null || result == null || scorePresentationRoutine != null)
             return;
 
         var passiveEffects = GetPassivePillEffects();
-        var activeConsumables = shopState != null ? shopState.activeConsumables.Value : null;
+        var activeConsumables = shopState != null && shopState.activeConsumables.Value != null
+            ? new List<BB_ShopState.ShopItemSlot>(shopState.activeConsumables.Value)
+            : new List<BB_ShopState.ShopItemSlot>();
         // The physical roll already contains die-upgrade and on-roll consumable results.
         // Post-roll consumables resolve before pills; table score rules remain last.
-        ConsumableRules.ApplyPostRoll(result, activeConsumables);
+        ApplyConsumableScoreRules(result, activeConsumables);
         RoundModifierRules.ApplyPassivePills(result, passiveEffects, modifierState);
         ApplyTableScoreRules(result);
+
+        // The roll camera has served its purpose. Return to the normal table view
+        // before measuring screen positions for score popups.
+        if (cameraState != null)
+        {
+            using (cameraState.Scope(this))
+                cameraState.cameraState.Value = scorePresentationCamera;
+        }
+
+        if (scoreRevealDelay <= 0f && scorePresentationDuration <= 0f)
+        {
+            RevealScore(result);
+            CompleteRound(result, passiveEffects, activeConsumables);
+        }
+        else
+            scorePresentationRoutine = StartCoroutine(
+                PresentScoreThenCompleteRound(result, passiveEffects, activeConsumables));
+    }
+
+    IEnumerator PresentScoreThenCompleteRound(
+        BB_GameEvents.RoundResult result,
+        List<GameplayItemEffect> passiveEffects,
+        List<BB_ShopState.ShopItemSlot> activeConsumables)
+    {
+        if (scoreRevealDelay > 0f)
+            yield return new WaitForSecondsRealtime(scoreRevealDelay);
+
+        RevealScore(result);
+
+        if (scorePresentationDuration > 0f)
+            yield return new WaitForSecondsRealtime(scorePresentationDuration);
+
+        scorePresentationRoutine = null;
+        CompleteRound(result, passiveEffects, activeConsumables);
+    }
+
+    void RevealScore(BB_GameEvents.RoundResult result)
+    {
+        if (gameEvents == null || result == null)
+            return;
+
+        using (gameEvents.Scope(this))
+            gameEvents.roundScoreReady.Invoke(result, this);
+    }
+
+    void CompleteRound(
+        BB_GameEvents.RoundResult result,
+        List<GameplayItemEffect> passiveEffects,
+        List<BB_ShopState.ShopItemSlot> activeConsumables)
+    {
+        if (gameState == null || result == null)
+            return;
+
+        if (gameEvents != null)
+        {
+            using (gameEvents.Scope(this))
+                gameEvents.roundScorePresentationComplete.Invoke(this);
+        }
 
         using (gameState.Scope(this))
         {
@@ -340,8 +418,10 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
         if (result == null)
             return;
 
-        int playerTotal = result.playerTotal;
-        int opponentTotal = result.opponentTotal;
+        int resultPlayerBefore = result.playerTotal;
+        int resultOpponentBefore = result.opponentTotal;
+        int playerTotal = resultPlayerBefore;
+        int opponentTotal = resultOpponentBefore;
         TableRuleRules.ApplyScoreRules(
             ref playerTotal,
             ref opponentTotal,
@@ -353,5 +433,63 @@ public class RoundResolverSystem : SystemBase<BB_Dummy>
             gameState != null ? gameState.ownedTableRules.Value : null);
         result.playerTotal = playerTotal;
         result.opponentTotal = opponentTotal;
+
+        int playerDelta = playerTotal - resultPlayerBefore;
+        int opponentDelta = opponentTotal - resultOpponentBefore;
+        AddScoreContribution(result, true, playerDelta, "Table rules");
+        AddScoreContribution(result, false, opponentDelta, "Table rules");
+    }
+
+    void ApplyConsumableScoreRules(
+        BB_GameEvents.RoundResult result,
+        List<BB_ShopState.ShopItemSlot> activeConsumables)
+    {
+        if (result == null || activeConsumables == null)
+            return;
+
+        var single = new List<BB_ShopState.ShopItemSlot>(1);
+        for (int i = 0; i < activeConsumables.Count; i++)
+        {
+            BB_ShopState.ShopItemSlot slot = activeConsumables[i];
+            GameplayItemDefinition definition = slot != null ? slot.definition : null;
+            int playerBefore = result.playerTotal;
+            int opponentBefore = result.opponentTotal;
+            single.Clear();
+            single.Add(slot);
+            ConsumableRules.ApplyPostRoll(result, single);
+
+            string source = definition ? definition.DisplayName : "Consumable";
+            AddScoreContribution(result, true, result.playerTotal - playerBefore, source);
+            AddScoreContribution(result, false, result.opponentTotal - opponentBefore, source);
+        }
+    }
+
+    static void AddScoreContribution(
+        BB_GameEvents.RoundResult result,
+        bool isPlayer,
+        int amount,
+        string source)
+    {
+        if (result == null || amount == 0)
+            return;
+
+        result.scoreContributions ??= new List<BB_GameEvents.ScoreContribution>();
+        result.scoreContributions.Add(new BB_GameEvents.ScoreContribution
+        {
+            isPlayer = isPlayer,
+            amount = amount,
+            source = source
+        });
+    }
+
+    void OnDestroy()
+    {
+        if (gameEvents != null)
+        {
+            gameEvents.rollResult.RemoveListener(OnRollResult);
+            gameEvents.runStarted.RemoveListener(OnRunStarted);
+        }
+        if (gameState != null)
+            gameState.matchState.RemoveListener(OnMatchStateChanged);
     }
 }

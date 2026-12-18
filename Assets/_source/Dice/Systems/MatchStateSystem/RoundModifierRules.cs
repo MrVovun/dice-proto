@@ -40,12 +40,10 @@ public static class RoundModifierRules
             return;
 
         int bonus = 0;
-        bonus += result.playerDiceCount < result.opponentDiceCount
-            ? 3 * Count(effects, GameplayItemEffect.QuickCount)
-            : 0;
-        bonus += result.playerDiceCount > result.opponentDiceCount
-            ? 6 * Count(effects, GameplayItemEffect.HeavyCount)
-            : 0;
+        if (result.playerDiceCount < result.opponentDiceCount)
+            bonus += AddScoreContribution(result, 3 * Count(effects, GameplayItemEffect.QuickCount), "Quick Count");
+        if (result.playerDiceCount > result.opponentDiceCount)
+            bonus += AddScoreContribution(result, 6 * Count(effects, GameplayItemEffect.HeavyCount), "Heavy Count");
 
         int sixes = 0;
         int evens = 0;
@@ -61,16 +59,31 @@ public static class RoundModifierRules
                 odds++;
         }
 
-        bonus += sixes * 6 * Count(effects, GameplayItemEffect.SixthSense);
-        bonus += evens * 2 * Count(effects, GameplayItemEffect.EvenOddsV2);
-        bonus += odds * 3 * Count(effects, GameplayItemEffect.OddEvenV2);
+        bonus += AddScoreContribution(result, sixes * 6 * Count(effects, GameplayItemEffect.SixthSense), "Sixth Sense");
+        bonus += AddScoreContribution(result, evens * 2 * Count(effects, GameplayItemEffect.EvenOddsV2), "Even Odds V2");
+        bonus += AddScoreContribution(result, odds * 3 * Count(effects, GameplayItemEffect.OddEvenV2), "Odd-Even V2");
 
         if (TryGetUniqueExtreme(values, true, out int highest))
-            bonus += highest * Count(effects, GameplayItemEffect.CeilingFan);
+            bonus += AddScoreContribution(result, highest * Count(effects, GameplayItemEffect.CeilingFan), "Ceiling Fan");
         if (TryGetUniqueExtreme(values, false, out int lowest))
-            bonus += lowest * Count(effects, GameplayItemEffect.FloorJack);
+            bonus += AddScoreContribution(result, lowest * Count(effects, GameplayItemEffect.FloorJack), "Floor Jack");
 
         result.playerTotal = Math.Max(0, result.playerTotal + bonus);
+    }
+
+    static int AddScoreContribution(BB_GameEvents.RoundResult result, int amount, string source)
+    {
+        if (amount == 0)
+            return 0;
+
+        result.scoreContributions ??= new List<BB_GameEvents.ScoreContribution>();
+        result.scoreContributions.Add(new BB_GameEvents.ScoreContribution
+        {
+            isPlayer = true,
+            amount = amount,
+            source = source
+        });
+        return amount;
     }
 
     public static int RecordOutcomeAndGetCurrencyBonus(

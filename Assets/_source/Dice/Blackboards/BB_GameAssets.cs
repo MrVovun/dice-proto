@@ -11,5 +11,6 @@ public class BB_GameAssets : Blackboard
     public GameObject dice_4;
     public GameObject dice_8;
     public GameObject dice_10;
+    public GameObject dice_12;
     public GameObject dice_20;
 }

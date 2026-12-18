@@ -1,4 +1,3 @@
-using System.Collections;
 using System.Collections.Generic;
 using BlackboardSource;
 using TMPro;
@@ -37,7 +36,8 @@ public sealed class UIItemDetails : MonoBehaviour
 
     bool subscribed;
     int displayedSlot = -1;
-    Coroutine confirmationRoutine;
+    bool confirmationVisible;
+    float confirmationHideAt;
 
     void Awake()
     {
@@ -56,6 +56,10 @@ public sealed class UIItemDetails : MonoBehaviour
     {
         if (!subscribed)
             TryBind();
+
+        if (confirmationVisible && confirmationDuration > 0f &&
+            Time.unscaledTime >= confirmationHideAt)
+            SetConfirmationVisible(false);
     }
 
     void OnDestroy()
@@ -274,34 +278,14 @@ public sealed class UIItemDetails : MonoBehaviour
         if (!gameObject.activeSelf)
             gameObject.SetActive(true);
 
-        if (confirmationRoutine != null)
-            StopCoroutine(confirmationRoutine);
-
         SetText(confirmationText, message);
         SetConfirmationVisible(true);
-        if (!isActiveAndEnabled)
-        {
-            confirmationRoutine = null;
-            return;
-        }
-
-        confirmationRoutine = StartCoroutine(ShowConfirmationRoutine(message));
-    }
-
-    IEnumerator ShowConfirmationRoutine(string message)
-    {
-        SetText(confirmationText, message);
-        SetConfirmationVisible(true);
-
-        if (confirmationDuration > 0f)
-            yield return new WaitForSecondsRealtime(confirmationDuration);
-
-        SetConfirmationVisible(false);
-        confirmationRoutine = null;
+        confirmationHideAt = Time.unscaledTime + confirmationDuration;
     }
 
     void SetConfirmationVisible(bool visible)
     {
+        confirmationVisible = visible;
         if (confirmationRoot && confirmationRoot != gameObject)
             confirmationRoot.SetActive(visible);
         else if (confirmationText)

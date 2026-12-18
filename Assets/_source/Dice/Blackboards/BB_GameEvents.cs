@@ -17,6 +17,24 @@ public class BB_GameEvents : Blackboard
     public BlackboardEvent<RollDiceRequest> rollDiceRequest = new BlackboardEvent<RollDiceRequest>();
 
     [System.Serializable]
+    public class DieScoreResult
+    {
+        public BaseDie die;
+        public bool isPlayer;
+        public int rolledValue;
+        public int resolvedValue;
+    }
+
+    [System.Serializable]
+    public class ScoreContribution
+    {
+        public bool isPlayer;
+        public int amount;
+        public string source;
+        public BaseDie anchorDie;
+    }
+
+    [System.Serializable]
     public class RoundResult
     {
         public int playerTotal;
@@ -29,8 +47,14 @@ public class BB_GameEvents : Blackboard
         public int playerUpgradeCurrencyBonus;
         public List<int> playerValues = new List<int>();
         public List<int> opponentValues = new List<int>();
+        public List<DieScoreResult> diceResults = new List<DieScoreResult>();
+        public List<ScoreContribution> scoreContributions = new List<ScoreContribution>();
     }
     public BlackboardEvent<RoundResult> rollResult = new BlackboardEvent<RoundResult>();
+    /// <summary>Raised after every post-roll modifier has been applied and the final totals are ready to present.</summary>
+    public BlackboardEvent<RoundResult> roundScoreReady = new BlackboardEvent<RoundResult>();
+    /// <summary>Raised after the configured score-presentation window, immediately before round progression.</summary>
+    public BlackboardEvent roundScorePresentationComplete = new BlackboardEvent();
 
     /// <summary>Raised once after run state has been reset and before the first ante starts.</summary>
     public BlackboardEvent runStarted = new BlackboardEvent();
